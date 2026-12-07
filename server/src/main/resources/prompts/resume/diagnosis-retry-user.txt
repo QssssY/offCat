@@ -1,0 +1,16 @@
+请诊断以下简历，返回精简 JSON，优先指出最关键的问题和最有价值的建议。
+
+简历内容：
+{resumeText}
+返回格式：
+{
+  "overallEvaluation":{"totalScore":0,"level":"B","summary":"","strengths":[],"weaknesses":[]},
+  "highlights":[],
+  "basicInfoEvaluation":{"score":0,"hasName":false,"hasPhone":false,"hasEmail":false,"hasGithub":false,"hasBlog":false,"evaluation":"","strengths":[],"weaknesses":[],"suggestions":[]},
+  "skillEvaluation":{"score":0,"skillList":[],"evaluation":"","strengths":[],"weaknesses":[],"suggestions":[]},
+  "workExperienceEvaluation":{"score":0,"totalYears":0,"companyCount":0,"hasQuantifiableResults":false,"experiences":[],"evaluation":"","strengths":[],"weaknesses":[],"suggestions":[]},
+  "projectExperienceEvaluation":{"score":0,"projectCount":0,"hasTechStack":false,"hasResponsibilities":false,"projects":[],"evaluation":"","strengths":[],"weaknesses":[],"suggestions":[]},
+  "educationEvaluation":{"score":0,"degree":"","school":"","major":"","hasRelevantMajor":false,"evaluation":"","strengths":[],"weaknesses":[],"suggestions":[]},
+  "positioningEvaluation":{"score":0,"evaluation":"","strengths":[],"weaknesses":[],"suggestions":[]},
+  "optimizationSuggestions":[]
+}

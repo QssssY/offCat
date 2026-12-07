@@ -334,12 +334,10 @@ const easeOut = [0.22, 1, 0.36, 1]
 const revealInitial = { opacity: 0, y: 18 }
 const revealAnimate = { opacity: 1, y: 0 }
 const inViewOptions = { once: true, margin: '-80px' }
-const panelTransition = { duration: 0.42, ease: easeOut, delay: 0.14 }
 const heroImageInitial = { scale: 0.985 }
 const heroImageAnimate = { scale: 1 }
 const heroImageTransition = { duration: 0.72, ease: easeOut }
 const sectionTransition = { duration: 0.42, ease: easeOut }
-const cardTransition = { duration: 0.34, ease: easeOut }
 const supportTransition = { duration: 0.3, ease: easeOut }
 const tapFeedback = { scale: 0.965 }
 const featureHover = { y: -6, scale: 1.015 }
@@ -385,11 +383,6 @@ const pathItemVariants = {
     scale: 1,
     transition: { duration: 0.42, ease: easeOut }
   }
-}
-
-const cardRevealVariants = {
-  hidden: revealInitial,
-  visible: revealAnimate
 }
 
 const workflowContainerVariants = {

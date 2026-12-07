@@ -172,7 +172,4 @@ public class MockInterviewService {
         return values.get(0);
     }
 
-    private String getDifficultyDesc(Integer difficulty) {
-        return com.airesume.server.common.constants.InterviewConstants.getDifficultyLabel(difficulty == null ? 2 : difficulty);
-    }
 }

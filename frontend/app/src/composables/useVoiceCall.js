@@ -305,13 +305,13 @@ export function useVoiceCall(options) {
     return true
   }
 
-  const endVoiceCall = () => {
+  const endVoiceCall = ({ finishPlayback = false } = {}) => {
     isVoiceMode.value = false
     isMuted.value = false
     clearTimers()
     resetSpeechState()
     options.speech.cancel?.()
-    options.textToSpeech.stop()
+    if (!finishPlayback) options.textToSpeech.stop()
   }
 
   const toggleMute = () => {

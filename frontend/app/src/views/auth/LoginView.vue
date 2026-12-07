@@ -126,9 +126,7 @@
                 <!-- 密码强度指示器 -->
                 <div v-if="registerForm.password" class="password-strength" role="meter" :aria-valuenow="registerStrengthScore" aria-valuemin="0" aria-valuemax="5" :aria-label="`密码强度：${registerStrengthLabel}`">
                   <div class="strength-bars">
-                    <div class="strength-bar" :class="registerStrengthClass(1)"></div>
-                    <div class="strength-bar" :class="registerStrengthClass(2)"></div>
-                    <div class="strength-bar" :class="registerStrengthClass(3)"></div>
+                    <div v-for="bar in 3" :key="bar" class="strength-bar" :class="registerStrengthClass(bar)"></div>
                   </div>
                   <span class="strength-text" :class="registerStrengthLevel">{{ registerStrengthLabel }}</span>
                 </div>
@@ -227,9 +225,7 @@
                 <!-- 忘记密码流程的密码强度指示器 -->
                 <div v-if="forgotForm.newPassword" class="password-strength" role="meter" :aria-valuenow="forgotStrengthScore" aria-valuemin="0" aria-valuemax="5" :aria-label="`密码强度：${forgotStrengthLabel}`">
                   <div class="strength-bars">
-                    <div class="strength-bar" :class="forgotStrengthClass(1)"></div>
-                    <div class="strength-bar" :class="forgotStrengthClass(2)"></div>
-                    <div class="strength-bar" :class="forgotStrengthClass(3)"></div>
+                    <div v-for="bar in 3" :key="bar" class="strength-bar" :class="forgotStrengthClass(bar)"></div>
                   </div>
                   <span class="strength-text" :class="forgotStrengthLevel">{{ forgotStrengthLabel }}</span>
                 </div>
@@ -341,11 +337,8 @@ const usePasswordStrength = (pwdRef) => {
     if (score.value <= 3) return "medium";
     return "strong";
   });
-  const label = computed(() => {
-    if (score.value <= 1) return "弱";
-    if (score.value <= 3) return "中";
-    return "强";
-  });
+  const labels = { weak: "弱", medium: "中", strong: "强" };
+  const label = computed(() => labels[level.value]);
   const barClass = (bar) => {
     if (bar === 1) return score.value >= 1 ? `active-${level.value}` : "";
     if (bar === 2) return score.value >= 3 ? `active-${level.value}` : "";

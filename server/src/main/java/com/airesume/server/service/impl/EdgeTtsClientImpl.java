@@ -1,5 +1,7 @@
 package com.airesume.server.service.impl;
 
+import static com.airesume.server.util.TextNormalizeUtil.trimToNull;
+
 import com.airesume.server.common.exception.BusinessException;
 import com.airesume.server.common.result.ResultCode;
 import com.airesume.server.service.EdgeTtsClient;
@@ -252,14 +254,6 @@ public class EdgeTtsClientImpl implements EdgeTtsClient {
                 .replace(">", "&gt;")
                 .replace("\"", "&quot;")
                 .replace("'", "&apos;");
-    }
-
-    private String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private static final class EdgeWebSocketListener implements WebSocket.Listener {

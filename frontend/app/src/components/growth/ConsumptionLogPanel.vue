@@ -69,6 +69,7 @@
 </template>
 
 <script setup>
+import { formatActivityTime as formatTime } from '@/utils/date'
 import { ref, computed, watch, onMounted, markRaw } from 'vue'
 import { getConsumptionLog } from '@/api/quota'
 import FeatureIcon from '@/components/common/FeatureIcon.vue'
@@ -206,18 +207,6 @@ const loadMore = async () => {
 watch(activeType, () => {
   fetchLogs()
 })
-
-/** 时间格式化 */
-const formatTime = (timeStr) => {
-  if (!timeStr) return ''
-  const date = new Date(timeStr)
-  return date.toLocaleString('zh-CN', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
 
 onMounted(() => {
   fetchLogs()

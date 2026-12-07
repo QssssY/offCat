@@ -1,20 +1,30 @@
 package com.airesume.server.service.impl;
 
+import com.airesume.server.common.exception.BusinessException;
+import com.airesume.server.common.result.ResultCode;
+import com.airesume.server.controller.UserAiConfigController;
 import com.airesume.server.dto.user.UserTtsConnectivityTestRequest;
 import com.airesume.server.dto.user.UserTtsConnectivityTestResponse;
 import com.airesume.server.dto.user.TtsAudioResult;
 import com.airesume.server.service.EdgeTtsClient;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.client.ClientHttpRequestFactory;
+import org.springframework.http.MediaType;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.client.RestClient;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentCaptor.forClass;
 import static org.mockito.ArgumentMatchers.any;
@@ -24,6 +34,10 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class UserTtsConnectivityTestServiceImplTest {
 
@@ -117,6 +131,9 @@ class UserTtsConnectivityTestServiceImplTest {
         assertEquals("audio/wav", audio.getContentType());
         assertEquals('R', audio.getAudioBytes()[0]);
         assertEquals('I', audio.getAudioBytes()[1]);
+        assertArrayEquals(HexFormat.of().parseHex(
+                "524946462800000057415645666d74201000000001000100c05d000080bb000002001000646174610400000001000200"),
+                audio.getAudioBytes());
         verify(chain.uriSpec).uri("/v1beta/models/gemini-2.5-flash-preview-tts:generateContent");
         verify(chain.bodySpec).header("x-goog-api-key", "gemini-key");
     }
@@ -139,6 +156,45 @@ class UserTtsConnectivityTestServiceImplTest {
         assertArrayEquals(new byte[]{1, 2, 3}, audio.getAudioBytes());
         verify(chain.uriSpec).uri("/v1/t2a_v2");
         verify(chain.bodySpec).header(HttpHeaders.AUTHORIZATION, "Bearer mini-key");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "gemini,{},TTS 响应中未找到音频数据",
+            "gemini,invalid-json,TTS 响应中未找到有效音频数据",
+            "minimax,{\"data\":{\"audio\":\"1\"}},TTS 响应中未找到音频数据",
+            "minimax,{\"data\":{\"audio\":\"gg\"}},TTS 响应中未找到有效音频数据",
+            "qwen,{},TTS 响应中未找到音频地址"
+    })
+    void shouldPreserveProviderAudioErrors(String provider, String response, String message) {
+        var service = new UserTtsConnectivityTestServiceImpl(
+                RestClientChain.returning(response).rootBuilder, mock(EdgeTtsClient.class));
+        var request = buildProviderRequest(provider, "https://8.8.8.8", "test-key", "model", "voice", "/speech");
+        BusinessException error = assertThrows(BusinessException.class, () -> service.previewVoiceAudio(request));
+        assertEquals(ResultCode.CUSTOM_AI_CALL_FAILED.getCode(), error.getCode());
+        assertEquals(message, error.getMessage());
+    }
+
+    @Test
+    void shouldServePreviewBytesThroughTheConfiguredMvcRoute() throws Exception {
+        RestClientChain upstream = RestClientChain.returning("{\"data\":{\"audio\":\" 01ab \"}}");
+        var tts = new UserTtsConnectivityTestServiceImpl(upstream.rootBuilder, mock(EdgeTtsClient.class));
+        var configs = new UserAiConfigServiceImpl(null, null, tts, null);
+        var mvc = MockMvcBuilders.standaloneSetup(new UserAiConfigController(configs, null, null, null)).build();
+
+        mvc.perform(post("/api/user/ai-config/tts-preview")
+                        .principal(new UsernamePasswordAuthenticationToken(7L, null))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"baseUrl":"https://8.8.8.8","apiKey":" test-key ","model":"m","voiceId":"v",
+                                 "ttsProvider":" MiniMax ","endpointPath":"/speech"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("audio/mpeg"))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(content().bytes(new byte[]{1, (byte) 0xab}));
+        verify(upstream.uriSpec).uri("/speech");
+        verify(upstream.bodySpec).header(HttpHeaders.AUTHORIZATION, "Bearer test-key");
     }
 
     @Test

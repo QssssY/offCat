@@ -22,6 +22,24 @@ const editorStubs = {
 }
 
 describe('ResumeTemplate', () => {
+  it('escapes plain text from a diagnosis and a legacy header on serialization', async () => {
+    const text = `A <B> & "C" 'D'`
+    const escaped = 'A &lt;B&gt; &amp; &quot;C&quot; &#39;D&#39;'
+    const wrapper = mount(ResumeTemplate, {
+      props: { text: '工作经历\n' + text },
+      global: { stubs: editorStubs },
+    })
+    try {
+      const read = () => JSON.parse(wrapper.vm.getResumeDocumentJson())
+      expect(read().sections[0].blocks[0].html).toBe(`<p>${escaped}</p>`)
+      const documentJson = JSON.stringify({ header: { name: { value: text + '\n旧字段' } } })
+      await wrapper.setProps({ text: '', documentJson })
+      expect(read().header.name.html).toBe(`<p>${escaped}<br>旧字段</p>`)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('renders parsed text after initializing editable history', () => {
     const wrapper = mount(ResumeTemplate, {
       props: {

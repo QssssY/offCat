@@ -322,6 +322,7 @@ import {
   buildResumeTemplateModel,
   createEmptyLabelBlock,
   createEmptyTextBlock,
+  wrapParagraphHtml,
 } from './resumeTemplateParser'
 
 const props = defineProps({
@@ -458,19 +459,6 @@ function generateClientId(prefix) {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
 }
 
-function escapeHtml(value) {
-  return String(value || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-}
-
-function wrapTextAsHtml(value) {
-  return `<p>${escapeHtml(value).replace(/\n/g, '<br>')}</p>`
-}
-
 function createHeaderField({
   id,
   kind,
@@ -505,7 +493,7 @@ function normalizeHeaderField(source, kind, placeholder) {
   return createHeaderField({
     id: source?.id,
     kind,
-    html: rawText ? wrapTextAsHtml(rawText) : '<p></p>',
+    html: rawText ? wrapParagraphHtml(rawText) : '<p></p>',
     style: source?.style,
     placeholder,
   })
@@ -540,7 +528,7 @@ function createTextBlockFromText(text, variant = '', style = null) {
     id: generateClientId('resume_block_text'),
     type: 'text',
     variant,
-    html: wrapTextAsHtml(text || ''),
+    html: wrapParagraphHtml(text || ''),
     style: {
       ...createStyleModel(),
       ...(style || {}),

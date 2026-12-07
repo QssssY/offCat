@@ -61,16 +61,21 @@ public class InterviewContextCompressor {
      * @return 缓存的摘要文本，无缓存时返回 null
      */
     public String getCachedSummary(String sessionId) {
-        CachedSummary cache = summaryCache.get(sessionId);
+        CachedSummary cache = getFreshSummary(sessionId);
+        return cache == null ? null : cache.summary();
+    }
+
+    private CachedSummary getFreshSummary(String sessionId) {
+        CachedSummary cache = sessionId == null ? null : summaryCache.get(sessionId);
         if (cache == null) {
             return null;
         }
         // 检查 TTL，过期则视为无效
         if (Duration.between(cache.updatedAt(), Instant.now(clock)).compareTo(SUMMARY_CACHE_TTL) > 0) {
-            summaryCache.remove(sessionId);
+            summaryCache.remove(sessionId, cache);
             return null;
         }
-        return cache.summary();
+        return cache;
     }
 
     /** 获取重新摘要间隔（从配置读取，默认 6 条消息 = 3 轮对话） */
@@ -106,33 +111,6 @@ public class InterviewContextCompressor {
 
     /** 摘要缓存条目 */
     private record CachedSummary(String summary, int messageCount, Instant updatedAt) {}
-
-    // ==================== AI 摘要 Prompt 常量 ====================
-
-    /** 面试对话压缩摘要指令 — 保留技术要点、优劣表现、关键结论 */
-    private static final String COMPRESS_HISTORY_SYSTEM_PROMPT =
-            "你是一个面试对话摘要助手。请将以下面试对话压缩为一段连贯的中文摘要。\n\n" +
-            "要求：\n" +
-            "1. 保留所有关键技术问答要点（具体的技术概念、候选人的回答内容、面试官的评价判断）\n" +
-            "2. 保留候选人回答的优劣表现（哪里答得好，哪里有明显不足）\n" +
-            "3. 保留对话中的关键结论和判断（如'候选人对XX掌握扎实'、'候选人对XX概念理解模糊'）\n" +
-            "4. 使用简洁的叙述体，按轮次顺序描述\n" +
-            "5. 不要省略重要的技术细节，宁可稍长也不要丢失信息\n" +
-            "6. 输出纯文本摘要，不要加标题或格式标记\n" +
-            "7. 摘要总长度控制在 500 字以内";
-
-    /** 评价报告深度摘要指令 — 覆盖全部轮次，保留评分依据 */
-    private static final String COMPRESS_EVALUATION_SYSTEM_PROMPT =
-            "你是一个面试对话深度摘要助手。请将以下完整面试对话压缩为一份全面的评估参考摘要。\n\n" +
-            "要求：\n" +
-            "1. 覆盖面试的所有轮次，不可遗漏任何一轮的关键信息\n" +
-            "2. 对每一轮，记录：面试官的问题要点、候选人的回答核心内容、回答质量判断\n" +
-            "3. 明确记录候选人的技术强项和薄弱环节（附具体问题和回答作为证据）\n" +
-            "4. 记录候选人暴露的任何关键问题（逻辑矛盾、知识盲区、表述模糊等）\n" +
-            "5. 整体面试表现趋势（是否越答越差、是否稳定、是否有明显卡壳点）\n" +
-            "6. 此摘要将用于生成面试评价报告，必须保留足够细节支持评分和点评\n" +
-            "7. 输出纯文本，按轮次顺序组织\n" +
-            "8. 摘要总长度控制在 800 字以内";
 
     /** 发送给 AI 做摘要的最大消息数，防止长对话超出 token 限制 */
     private static final int MAX_MESSAGES_FOR_AI_SUMMARY = 30;
@@ -207,11 +185,11 @@ public class InterviewContextCompressor {
 
         // 检查是否可以复用缓存的摘要
         String summaryContent = null;
-        CachedSummary cached = sessionId != null ? summaryCache.get(sessionId) : null;
+        CachedSummary cached = getFreshSummary(sessionId);
         if (cached != null && cached.summary() != null) {
             int newMessagesSinceCache = summaryCount - cached.messageCount();
             int resummarizeThreshold = getResummarizeThreshold();
-            if (newMessagesSinceCache < resummarizeThreshold) {
+            if (newMessagesSinceCache >= 0 && newMessagesSinceCache < resummarizeThreshold) {
                 // 新消息不足，复用缓存摘要
                 log.debug("复用缓存摘要：缓存覆盖{}条，当前{}条，新增{}条（未达阈值{}）",
                         cached.messageCount(), summaryCount, newMessagesSinceCache, resummarizeThreshold);
@@ -225,7 +203,7 @@ public class InterviewContextCompressor {
                     ? earlyMessages.subList(earlyMessages.size() - MAX_MESSAGES_FOR_AI_SUMMARY, earlyMessages.size())
                     : earlyMessages;
             // 摘要链路沿用当前面试会话的 AI 来源，避免用户自定义会话在后台摘要阶段退回平台配置。
-            String aiResult = aiSummarize(messagesForAi, COMPRESS_HISTORY_SYSTEM_PROMPT, userId, fallbackToPlatform);
+            String aiResult = aiSummarize(messagesForAi, "interview/summary-history", userId, fallbackToPlatform);
             if (aiResult != null) {
                 summaryContent = "[历史对话摘要 - AI 生成]\n" + aiResult;
                 // 更新缓存
@@ -344,7 +322,7 @@ public class InterviewContextCompressor {
                     ? history.subList(history.size() - MAX_MESSAGES_FOR_AI_SUMMARY, history.size())
                     : history;
             // 最终报告压缩同样透传用户上下文，保证报告阶段和问答阶段使用同一 AI 来源。
-            summaryText = aiSummarize(messagesForAi, COMPRESS_EVALUATION_SYSTEM_PROMPT, userId, fallbackToPlatform);
+            summaryText = aiSummarize(messagesForAi, "interview/summary-evaluation", userId, fallbackToPlatform);
             if (summaryText == null) {
                 // 降级：主题提取摘要
                 summaryText = enforceSummaryLimit(generateConversationSummary(history), "评价主题降级摘要");
@@ -417,12 +395,12 @@ public class InterviewContextCompressor {
      * 调用 AI 对对话列表进行摘要
      *
      * @param messages     需要摘要的消息列表
-     * @param systemPrompt 摘要指令（COMPRESS_HISTORY_SYSTEM_PROMPT 或 COMPRESS_EVALUATION_SYSTEM_PROMPT）
+     * @param templateName 摘要模板名称
      * @return AI 生成的摘要文本；若 AI 不可用或调用失败，返回 null
      */
     private String aiSummarize(
             List<InterviewAiService.ChatMessageItem> messages,
-            String systemPrompt,
+            String templateName,
             Long userId,
             boolean fallbackToPlatform) {
         if (!tokenLimitConfig.isAiSummaryEnabled()) {
@@ -447,7 +425,7 @@ public class InterviewContextCompressor {
             log.info("调用 AI 摘要：消息数={}, 输入长度={}字, 超时={}ms, userId={}, fallbackToPlatform={}",
                     messages.size(), formatted.length(), timeoutMs, userId, fallbackToPlatform);
 
-            String result = aiChatClient.chat(systemPrompt, formatted, timeoutMs, userId, fallbackToPlatform);
+            String result = aiChatClient.chat(PromptTemplates.load(templateName), formatted, timeoutMs, userId, fallbackToPlatform);
 
             if (result != null && !result.isBlank() && result.length() > 20) {
                 if (result.length() > MAX_SUMMARY_LENGTH) {

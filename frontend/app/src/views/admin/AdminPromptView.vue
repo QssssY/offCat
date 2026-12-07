@@ -333,6 +333,7 @@
               text
               type="primary"
               :disabled="submitLoading"
+              :loading="templateLoading"
               @click="fillPromptTemplateByScenario"
             >
               一键填充场景模板
@@ -679,59 +680,45 @@ const buildJobRoleOptionLabel = (role) => {
   return `${roleName}（${roleCode}）`
 }
 
-/**
- * 生成场景模板骨架。
- * 作用：提供可编辑的基础模板，降低管理员从零撰写成本。
- * @returns {string}
- */
-const buildScenarioTemplate = () => {
-  if (Number(formData.scenarioType) === 1) {
-    return [
-      '你是一名专业技术面试官，请围绕岗位核心能力进行提问。',
-      `面向岗位：${formData.jobRoleCode || '请先选择岗位'}`,
-      `目标难度：${formData.difficulty === 3 ? '高级' : (formData.difficulty === 2 ? '中级' : '初级')}`,
-      '输出要求：',
-      '1. 问题聚焦真实业务场景；',
-      '2. 追问候选人的技术细节与权衡思路；',
-      '3. 回答后给出简短评价并进入下一问。'
-    ].join('\n')
-  }
-
-  return [
-    '你是一名资深简历诊断顾问，请从岗位匹配度角度输出建议。',
-    `面向岗位：${formData.jobRoleCode || '请先选择岗位'}`,
-    `目标难度：${formData.difficulty === 3 ? '高级' : (formData.difficulty === 2 ? '中级' : '初级')}`,
-    '输出要求：',
-    '1. 先总结简历优势；',
-    '2. 明确指出与岗位不匹配的问题；',
-    '3. 给出可执行的优化建议与改写示例。'
-  ].join('\n')
-}
+const templateLoading = ref(false)
 
 /**
  * 一键填充场景模板。
  * 作用：快速生成可用初稿，并在覆盖已有内容前做确认。
  */
 const fillPromptTemplateByScenario = async () => {
-  const templateText = buildScenarioTemplate()
-  const hasText = String(formData.promptContent || '').trim().length > 0
-  if (!hasText) {
-    formData.promptContent = templateText
-    return
-  }
-
+  if (templateLoading.value) return
+  const { id, scenarioType, promptContent } = formData
+  templateLoading.value = true
   try {
-    // 统一风险确认：覆盖已有内容属于高影响操作，显式提示覆盖后果。
-    await confirmAdminRiskAction({
-      title: '覆盖确认',
-      actionText: '覆盖 Prompt 内容',
-      targetName: '当前编辑内容',
-      impactHint: '覆盖后将丢失当前输入文本，建议先复制备份。',
-      type: 'warning'
-    })
-    formData.promptContent = templateText
+    if (String(promptContent || '').trim()) {
+      try {
+        await confirmAdminRiskAction({
+          title: '覆盖确认',
+          actionText: '覆盖 Prompt 内容',
+          targetName: '当前编辑内容',
+          impactHint: '覆盖后将丢失当前输入文本，建议先复制备份。',
+          type: 'warning'
+        })
+      } catch {
+        return
+      }
+    }
+    const { default: template } = Number(scenarioType) === 1
+      ? await import('@/assets/prompts/interview.txt?raw')
+      : await import('@/assets/prompts/resume.txt?raw')
+    if (!dialogVisible.value || submitLoading.value || formData.id !== id ||
+        formData.scenarioType !== scenarioType || formData.promptContent !== promptContent) return
+    const fields = {
+      role: formData.jobRoleCode || '请先选择岗位',
+      difficulty: formData.difficulty === 3 ? '高级' : (formData.difficulty === 2 ? '中级' : '初级')
+    }
+    formData.promptContent = template.trimEnd().replaceAll('\r\n', '\n')
+      .replace(/\{(role|difficulty)\}/g, (_, key) => fields[key])
   } catch (error) {
-    // 用户取消覆盖时不提示错误，保持当前输入内容不变。
+    showAdminError('场景模板加载失败，请重试')
+  } finally {
+    templateLoading.value = false
   }
 }
 

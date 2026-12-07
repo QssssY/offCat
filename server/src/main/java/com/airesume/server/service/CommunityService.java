@@ -1488,16 +1488,6 @@ public class CommunityService {
     }
 
     /**
-     * 帖子评论数-1（最小为0）
-     */
-    private void decrementCommentCount(Long postId) {
-        LambdaUpdateWrapper<CommunityPost> wrapper = new LambdaUpdateWrapper<>();
-        wrapper.eq(CommunityPost::getId, postId)
-                .setSql("comment_count = GREATEST(comment_count - 1, 0)");
-        postMapper.update(null, wrapper);
-    }
-
-    /**
      * 按实际隐藏的公开评论数量回退帖子评论数，避免顶级评论连同回复下架后计数仍然虚高。
      */
     private void decrementCommentCount(Long postId, int count) {
@@ -1613,38 +1603,6 @@ public class CommunityService {
      */
     private boolean isApprovedComment(CommunityComment comment) {
         return comment != null && CommunityConstants.REVIEW_STATUS_APPROVED.equals(comment.getReviewStatus());
-    }
-
-    /**
-     * 最小规则审核：先拦截明确违规文本，剩余正常内容进入人工审核队列。
-     * 说明：当前不接外部审核服务，先用规则把政治、色情、辱骂、广告等高风险内容挡在入库前。
-     */
-    private void validateCommunityTextOrThrow(String text) {
-        String normalized = normalizeModerationText(text);
-        if (normalized.isBlank()) {
-            return;
-        }
-        List<String> severeWords = List.of(
-                "色情", "成人视频", "约炮", "裸聊", "成人视频资源",
-                "政治敏感", "反动", "颠覆", "台独", "港独",
-                "傻逼", "去死", "诈骗", "加微信", "博彩"
-        );
-        boolean matched = severeWords.stream().anyMatch(normalized::contains);
-        if (matched) {
-            throw new BusinessException("内容包含违规信息，请修改后再发布");
-        }
-    }
-
-    /**
-     * 审核文本归一化，减少空格、大小写和简单符号绕过。
-     */
-    private String normalizeModerationText(String text) {
-        if (text == null) {
-            return "";
-        }
-        return text.toLowerCase(Locale.ROOT)
-                .replaceAll("\\s+", "")
-                .replaceAll("[\\p{Punct}，。！？、；：“”‘’（）【】《》]", "");
     }
 
     /**

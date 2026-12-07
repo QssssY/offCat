@@ -1234,6 +1234,7 @@ import { createUserFeedback } from '@/api/feedback'
 import { getGrowthOverview } from '@/api/growth'
 import { clearInterviewHistory, getInterviewJobRoles } from '@/api/interview'
 import { getMembershipPlans } from '@/api/membership'
+import { getPlanNameCn } from '@/constants/membership'
 import { clearResumeHistory } from '@/api/resume'
 import {
   deleteUserAiConfig,
@@ -1367,15 +1368,6 @@ const profileRegisterTimeText = computed(() => {
   const d = String(date.getDate()).padStart(2, '0')
   return `${y}-${m}-${d}`
 })
-
-const getPlanNameCn = (planName) => {
-  const nameMap = {
-    'Monthly VIP': '月度会员',
-    'Quarterly VIP': '季度会员',
-    'Yearly VIP': '年度会员'
-  }
-  return nameMap[planName] || planName
-}
 
 const membershipPlanText = computed(() => {
   if (!isVipUser.value) return '未开通会员'
@@ -1663,12 +1655,6 @@ const notificationTypeOptions = [
   { label: '活动公告', value: 'activity' },
   { label: '版本公告', value: 'update' },
   { label: '维护公告', value: 'maintenance' }
-]
-
-const userAiConfigTypeOptions = [
-  { label: '通用兜底', value: 'default' },
-  { label: '简历能力', value: 'resume' },
-  { label: '面试对话', value: 'interview' }
 ]
 
 const userAiConfigTypeLabelMap = {

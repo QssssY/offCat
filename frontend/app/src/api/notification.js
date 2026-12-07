@@ -28,6 +28,11 @@ export function getUnreadCount() {
   )
 }
 
+function invalidateNotifications(response) {
+  clearApiCacheByPrefix('notification')
+  return response
+}
+
 /**
  * 单条通知标记已读
  * @param {string|number} id - 通知ID
@@ -36,10 +41,7 @@ export function markAsRead(id) {
   return request({
     url: `/api/user/notifications/${id}/read`,
     method: 'post'
-  }).then((response) => {
-    clearApiCacheByPrefix('notification')
-    return response
-  })
+  }).then(invalidateNotifications)
 }
 
 /**
@@ -49,10 +51,7 @@ export function markAllAsRead() {
   return request({
     url: '/api/user/notifications/read-all',
     method: 'post'
-  }).then((response) => {
-    clearApiCacheByPrefix('notification')
-    return response
-  })
+  }).then(invalidateNotifications)
 }
 
 /**
@@ -63,10 +62,7 @@ export function deleteNotification(id) {
   return request({
     url: `/api/user/notifications/${id}`,
     method: 'delete'
-  }).then((response) => {
-    clearApiCacheByPrefix('notification')
-    return response
-  })
+  }).then(invalidateNotifications)
 }
 
 /**
@@ -78,10 +74,7 @@ export function batchDeleteNotifications(ids) {
     url: '/api/user/notifications/batch-delete',
     method: 'post',
     data: ids
-  }).then((response) => {
-    clearApiCacheByPrefix('notification')
-    return response
-  })
+  }).then(invalidateNotifications)
 }
 
 /**

@@ -56,6 +56,7 @@
 </template>
 
 <script setup>
+import { formatActivityTime as formatTime } from '@/utils/date'
 import { ref, onMounted, watch } from 'vue'
 import { getAdminConsumptionLog } from '@/api/admin/users'
 
@@ -95,18 +96,6 @@ const fetchLogs = async () => {
 const onFilterChange = () => {
   currentPage.value = 1
   fetchLogs()
-}
-
-/** 时间格式化 */
-const formatTime = (timeStr) => {
-  if (!timeStr) return ''
-  const date = new Date(timeStr)
-  return date.toLocaleString('zh-CN', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
 }
 
 onMounted(() => {

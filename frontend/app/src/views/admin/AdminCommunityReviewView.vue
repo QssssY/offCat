@@ -14,7 +14,7 @@
     <el-alert v-if="errorMessage" type="error" :closable="false" :title="errorMessage" class="page-error" />
 
     <el-card shadow="never" class="filter-card">
-      <el-tabs v-model="activeTab" class="review-tabs" @tab-change="handleTabChange">
+      <el-tabs v-model="activeTab" class="review-tabs" @tab-change="reloadFirstPage">
         <el-tab-pane label="帖子审核" name="posts" />
         <el-tab-pane label="评论审核" name="comments" />
       </el-tabs>
@@ -45,7 +45,7 @@
           <el-input v-model="filters.keyword" clearable class="keyword-input" placeholder="标题或正文关键词" />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" @click="handleSearch">筛选</el-button>
+          <el-button type="primary" @click="reloadFirstPage">筛选</el-button>
           <el-button @click="handleReset">重置</el-button>
         </el-form-item>
       </el-form>
@@ -254,12 +254,7 @@ const loadCurrentList = async () => {
   }
 }
 
-const handleTabChange = () => {
-  currentPage.value = 1
-  loadCurrentList()
-}
-
-const handleSearch = () => {
+const reloadFirstPage = () => {
   currentPage.value = 1
   loadCurrentList()
 }
@@ -270,8 +265,7 @@ const handleReset = () => {
   filters.userId = ''
   filters.postId = ''
   filters.keyword = ''
-  currentPage.value = 1
-  loadCurrentList()
+  reloadFirstPage()
 }
 
 const handlePageChange = (page) => {
@@ -281,8 +275,7 @@ const handlePageChange = (page) => {
 
 const handlePageSizeChange = (pageSize) => {
   size.value = pageSize
-  currentPage.value = 1
-  loadCurrentList()
+  reloadFirstPage()
 }
 
 const openDetail = (row) => {

@@ -209,14 +209,14 @@ defineOptions({
 
 import { ref, computed, onMounted, onUnmounted, nextTick, defineAsyncComponent } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { adminBanUser, adminHidePost, getPostList, togglePostLike, togglePostFavorite, getInteractionUnreadCount } from '@/api/community'
 import { useUserStore } from '@/stores/user'
 import FeatureIcon from '@/components/common/FeatureIcon.vue'
 import AdminUserBanDialog from '@/components/admin/AdminUserBanDialog.vue'
 import PostCard from '@/components/community/PostCard.vue'
 import { prefetchUserRoute } from '@/router/routeLoaders'
-import { normalizeAdminHideReason, validateAdminHideReason } from '@/utils/communityAdminHide'
+import { promptAdminHideReason } from '@/utils/communityAdminHide'
 
 const PostEditor = defineAsyncComponent(() => import('@/components/community/PostEditor.vue'))
 
@@ -378,18 +378,6 @@ const handleFavorite = async (post) => {
 const handleShare = (post) => {
   shareLink.value = `${window.location.origin}/community/post/${post.id}`
   showShareDialog.value = true
-}
-
-const promptAdminHideReason = async () => {
-  const { value } = await ElMessageBox.prompt('请填写下架原因，系统会通知发帖用户。', '下架帖子', {
-    confirmButtonText: '确认下架',
-    cancelButtonText: '取消',
-    inputType: 'textarea',
-    inputPlaceholder: '请填写200字以内的下架原因',
-    inputValidator: validateAdminHideReason,
-    type: 'warning'
-  })
-  return normalizeAdminHideReason(value)
 }
 
 const handleAdminHide = async (post) => {

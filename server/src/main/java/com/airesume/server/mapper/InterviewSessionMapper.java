@@ -86,6 +86,16 @@ public interface InterviewSessionMapper extends BaseMapper<InterviewSession> {
                                        @Param("targetStatus") Integer targetStatus,
                                        @Param("updateTime") LocalDateTime updateTime);
 
+    /** 仅允许报告所有者重新生成失败报告，并发重试只有首次可以领取任务。 */
+    @Update("""
+            UPDATE interview_session SET comprehensive_score = NULL, evaluation_report = NULL, update_time = NOW()
+            WHERE session_id = #{sessionId} AND user_id = #{userId} AND status = 1 AND is_deleted = 0
+              AND (JSON_UNQUOTE(JSON_EXTRACT(evaluation_report, '$.generationStatus')) = 'failed'
+                   OR JSON_UNQUOTE(JSON_EXTRACT(evaluation_report, '$.finalVerdict')) LIKE 'AI 深度报告生成失败，当前为基础评估：%'
+                   OR JSON_UNQUOTE(JSON_EXTRACT(evaluation_report, '$.finalVerdict')) = '评价生成失败，暂无结论')
+            """)
+    int clearFailedReport(@Param("sessionId") String sessionId, @Param("userId") Long userId);
+
     /** 更新开场白生成标记，供异步开场白任务结束轮询。 */
     @Update("""
             UPDATE interview_session

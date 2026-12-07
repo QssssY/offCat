@@ -93,6 +93,10 @@ export function endInterview(sessionId) {
   })
 }
 
+export function retryInterviewReport(sessionId) {
+  return request({ url: `/api/interview/session/${sessionId}/report/retry`, method: 'post' })
+}
+
 /**
  * 查询面试会话详情。
  * @param {string} sessionId - 会话 ID

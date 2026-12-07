@@ -188,11 +188,9 @@ src/
 │   │   ├── RadarChart.vue             # 五维雷达图 (Chart.js)
 │   │   ├── RadarScorePanel.vue        # 评分明细面板
 │   │   ├── LineChart.vue              # 折线图组件
-│   │   ├── BasicInfoSection.vue       # 基本信息展示
 │   │   ├── SkillsSection.vue          # 技能展示
 │   │   ├── WorkExperienceSection.vue  # 工作经历展示
 │   │   ├── HighlightsSection.vue      # 亮点展示
-│   │   ├── OptimizationSection.vue    # 优化建议展示
 │   │   └── OverallEvaluation.vue      # 综合评价展示
 │   ├── template/              # 模板相关组件
 │   │   ├── TemplateCard.vue           # 模板卡片

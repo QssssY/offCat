@@ -1,5 +1,7 @@
 package com.airesume.server.service.impl;
 
+import static com.airesume.server.util.TextNormalizeUtil.trimToNull;
+
 import com.airesume.server.common.constants.UserRoleConstants;
 import com.airesume.server.common.exception.BusinessException;
 import com.airesume.server.dto.admin.UserRightsResponse;
@@ -193,11 +195,4 @@ public class AdminUserRightsServiceImpl implements AdminUserRightsService {
         return value == null ? 0 : value;
     }
 
-    private String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
-    }
 }

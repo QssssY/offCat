@@ -3,6 +3,7 @@ package com.airesume.server.mapper;
 import com.airesume.server.entity.InterviewDimensionScore;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Update;
 
@@ -14,6 +15,10 @@ import java.util.List;
  */
 @Mapper
 public interface InterviewDimensionScoreMapper extends BaseMapper<InterviewDimensionScore> {
+
+    // 旧兜底报告的随机分占用了 (session_id, dimension_key) 唯一键。
+    @Delete("DELETE FROM interview_dimension_score WHERE session_id = #{sessionId}")
+    int deleteReportScores(@Param("sessionId") String sessionId);
 
     /**
      * 按面试会话批量逻辑删除维度评分，避免清理历史后遗留孤儿雷达数据。

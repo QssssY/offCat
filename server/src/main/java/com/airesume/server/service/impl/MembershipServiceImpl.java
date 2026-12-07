@@ -1,7 +1,6 @@
 package com.airesume.server.service.impl;
 
 import com.airesume.server.common.constants.MembershipConstants;
-import com.airesume.server.common.constants.QuotaConstants;
 import com.airesume.server.common.constants.UserRoleConstants;
 import com.airesume.server.common.exception.BusinessException;
 import com.airesume.server.common.result.ResultCode;
@@ -201,13 +200,6 @@ public class MembershipServiceImpl implements MembershipService {
 
     private int safeQuota(Integer quota) {
         return Math.max(0, quota == null ? 0 : quota);
-    }
-
-    private String buildPlanDescription(Integer durationDays) {
-        return String.format("会员有效期 %d 天，有效期内每日 %d 次简历诊断、每日 %d 次模拟面试",
-                durationDays,
-                QuotaConstants.VIP_USER_DAILY_RESUME_LIMIT,
-                QuotaConstants.VIP_USER_DAILY_INTERVIEW_LIMIT);
     }
 
     private String buildOrderNo(Long userId) {

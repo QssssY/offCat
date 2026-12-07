@@ -108,6 +108,31 @@ describe('performance cache API integration', () => {
     })
   })
 
+  it.each([
+    ['markAsRead', ['987654321012345678'], 'post', '987654321012345678/read'],
+    ['markAllAsRead', [], 'post', 'read-all'],
+    ['deleteNotification', ['987654321012345678'], 'delete', '987654321012345678'],
+    ['batchDeleteNotifications', [['987654321012345678']], 'post', 'batch-delete'],
+  ])('%s preserves cached reads on failure and invalidates them on success', async (name, args, method, path) => {
+    const api = await import('@/api/notification')
+    const cached = await api.getUnreadCount()
+    const failure = new Error('write failed')
+    requestMock.mockRejectedValueOnce(failure)
+    await expect(api[name](...args)).rejects.toBe(failure)
+    expect(await api.getUnreadCount()).toBe(cached)
+    expect(requestMock).toHaveBeenCalledTimes(2)
+
+    const response = { code: 200 }
+    requestMock.mockResolvedValueOnce(response)
+    await expect(api[name](...args)).resolves.toBe(response)
+    expect(requestMock).toHaveBeenLastCalledWith({
+      url: `/api/user/notifications/${path}`, method,
+      ...(name === 'batchDeleteNotifications' ? { data: args[0] } : {}),
+    })
+    await api.getUnreadCount()
+    expect(requestMock).toHaveBeenCalledTimes(4)
+  })
+
   it('invalidates community list caches after post interactions without caching writes', async () => {
     const { getPostList, createPost, togglePostLike } = await import('@/api/community')
     const params = { pageNum: 1, pageSize: 8, sort: 'latest' }

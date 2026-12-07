@@ -51,29 +51,6 @@ const workFields = [
   margin-bottom: 12px;
 }
 
-.section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 12px 16px;
-  background: var(--bg-card-hover);
-  cursor: pointer;
-  user-select: none;
-}
-
-.section-label {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text-title);
-}
-
-.expand-icon {
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.section-content {
-  padding: 16px;
-  background: var(--bg-card);
-}
 </style>
+
+<style scoped src="./sectionPanel.css"></style>

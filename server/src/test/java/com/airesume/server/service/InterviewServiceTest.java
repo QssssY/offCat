@@ -6,7 +6,6 @@ import com.airesume.server.common.constants.UserAiConstants;
 import com.airesume.server.common.exception.BusinessException;
 import com.airesume.server.common.result.ResultCode;
 import com.airesume.server.dto.ai.ResolvedAiConfig;
-import com.airesume.server.mock.MockInterviewService;
 import com.airesume.server.dto.interview.CreateSessionRequest;
 import com.airesume.server.dto.interview.InterviewEvaluationReport;
 import com.airesume.server.dto.interview.InterviewHistoryResponse;
@@ -35,6 +34,7 @@ import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionCallbackWithoutResult;
+import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
 
@@ -56,7 +56,6 @@ class InterviewServiceTest {
 
     @Mock private InterviewSessionMapper interviewSessionMapper;
     @Mock private InterviewMessageService interviewMessageService;
-    @Mock private MockInterviewService mockInterviewService;
     @Mock private InterviewChatLogMapper interviewChatLogMapper;
     @Mock private InterviewAiService interviewAiService;
     @Mock private SysJobRoleService sysJobRoleService;
@@ -79,14 +78,12 @@ class InterviewServiceTest {
     private InterviewService interviewService;
 
     @Captor
-    private ArgumentCaptor<InterviewChatLog> chatLogCaptor;
-    @Captor
     private ArgumentCaptor<Runnable> timeoutCaptor;
 
     @BeforeEach
     void setUp() {
         interviewService = new InterviewService(
-                interviewSessionMapper, interviewMessageService, mockInterviewService,
+                interviewSessionMapper, interviewMessageService,
                 interviewChatLogMapper, interviewAiService, objectMapper, sysJobRoleService,
                 transactionTemplate, userQuotaService, mockInterviewJobTargetService,
                 notificationService, dimensionScoreMapper, communityPostMapper, dimensionScoreService, aiAsyncExecutor,
@@ -109,29 +106,114 @@ class InterviewServiceTest {
             subscriber.onComplete();
         };
 
-        doAnswer((Answer<Void>) invocation -> {
-            Object arg = invocation.getArgument(0);
-            if (arg instanceof TransactionCallbackWithoutResult callback) {
-                callback.doInTransaction(null);
-            } else if (arg instanceof java.util.function.Consumer) {
-                ((java.util.function.Consumer<Object>) arg).accept(null);
-            }
-            return null;
-        }).when(transactionTemplate).executeWithoutResult(Mockito.any());
+        InterviewSession session = buildInProgressSession(sessionId, 1L);
+        when(interviewSessionMapper.selectOne(any())).thenReturn(session);
+        when(transactionTemplate.execute(any())).thenAnswer(call ->
+                call.<TransactionCallback<?>>getArgument(0).doInTransaction(null));
 
         interviewService.subscribeAndWriteStream(
                 sessionId, emitter, publisher, fullReply,
                 new AtomicBoolean(false), new AtomicBoolean(false), new AtomicReference<>());
 
-        verify(interviewChatLogMapper).insert(chatLogCaptor.capture());
-        InterviewChatLog savedMessage = chatLogCaptor.getValue();
-        assertEquals(sessionId, savedMessage.getSessionId());
-        assertEquals("assistant", savedMessage.getMessageRole());
-        assertEquals("Hello, this is AI response", savedMessage.getContent());
-        assertEquals("Hello, this is AI response", savedMessage.getContent());
-
-        verify(emitter, atLeastOnce()).send(anyString());
+        var ordered = inOrder(interviewMessageService, emitter);
+        ordered.verify(interviewMessageService).saveMessage(session, "assistant", "Hello, this is AI response");
+        ordered.verify(emitter).send(contains("\"type\":\"done\""));
         verify(emitter).complete();
+    }
+
+    @Test
+    void splitEndSignalShouldCommitClosingReplyAndQueueOneReportBeforeDone() throws Exception {
+        String sessionId = "auto-end";
+        InterviewSession session = buildInProgressSession(sessionId, 1L);
+        when(interviewSessionMapper.selectOne(any())).thenReturn(session);
+        when(transactionTemplate.execute(any())).thenAnswer(call ->
+                call.<TransactionCallback<?>>getArgument(0).doInTransaction(null));
+        List<InterviewChatLog> logs = new java.util.ArrayList<>();
+        for (int round = 0; round < 4; round++) {
+            logs.add(buildChatLog((long) round * 2, sessionId, "user", "不知道", round));
+            logs.add(buildChatLog((long) round * 2 + 1, sessionId, "assistant", "能举例吗？", round));
+        }
+        when(interviewMessageService.getMessageList(sessionId)).thenReturn(logs);
+        when(interviewSessionMapper.updateStatusIfCurrentStatus(eq(sessionId), eq(1L), eq(0), eq(1), any()))
+                .thenReturn(1);
+        var emitter = mock(ResponseBodyEmitter.class);
+        interviewService.subscribeAndWriteStream(sessionId, emitter, reactor.core.publisher.Flux.just("[", "[END_", "INTERVIEW]]"),
+                new StringBuilder(), new AtomicBoolean(), new AtomicBoolean(), new AtomicReference<>());
+        var ordered = inOrder(interviewMessageService, interviewSessionMapper, aiAsyncExecutor, emitter);
+        ordered.verify(interviewMessageService).saveMessage(session, "assistant", InterviewTurnPolicy.closingMessage("normal"));
+        ordered.verify(interviewSessionMapper).updateStatusIfCurrentStatus(eq(sessionId), eq(1L), eq(0), eq(1), any());
+        ordered.verify(aiAsyncExecutor).execute(any());
+        ordered.verify(emitter).send(contains("\"sessionEnded\":true"));
+        verify(emitter, never()).send(contains("[END_"));
+        verify(emitter, times(1)).send(anyString());
+    }
+
+    @Test
+    void appendedEndSignalsShouldBeHiddenAcrossChunkBoundaries() throws Exception {
+        String sessionId = "normal-interview";
+        InterviewSession session = buildInProgressSession(sessionId, 1L);
+        when(interviewSessionMapper.selectOne(any())).thenReturn(session);
+        when(transactionTemplate.execute(any())).thenAnswer(call ->
+                call.<TransactionCallback<?>>getArgument(0).doInTransaction(null));
+        List<InterviewChatLog> history = new java.util.ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            history.add(buildChatLog((long) i * 2, sessionId, "user", "项目里用了唯一索引", i));
+            history.add(buildChatLog((long) i * 2 + 1, sessionId, "assistant", "怎么处理重复请求？", i));
+        }
+        when(interviewMessageService.getMessageList(sessionId)).thenReturn(history);
+        when(interviewSessionMapper.updateStatusIfCurrentStatus(eq(sessionId), eq(1L), eq(0), eq(1), any()))
+                .thenReturn(1);
+        String farewell = "感谢分享你的项目经验。";
+        for (String marker : List.of("[END_INTERVIEW]", "[[END_INTERVIEW]]")) {
+            var emitter = mock(ResponseBodyEmitter.class);
+            var pieces = reactor.core.publisher.Flux.concat(reactor.core.publisher.Flux.just(farewell),
+                    reactor.core.publisher.Flux.fromArray(("\n" + marker + " ").split("")));
+            interviewService.subscribeAndWriteStream(sessionId, emitter, pieces, new StringBuilder(),
+                    new AtomicBoolean(), new AtomicBoolean(), new AtomicReference<>());
+            verify(emitter).send(contains("\"content\":\"" + farewell + "\""));
+            verify(emitter).send(contains("\"sessionEnded\":true,\"closingMessage\":\"" + farewell + "\""));
+            verify(emitter, times(2)).send(anyString());
+        }
+        verify(interviewMessageService, times(2)).saveMessage(session, "assistant", farewell);
+    }
+
+    @Test
+    void streamShouldPreserveOrdinaryBracketsAndIncompleteOrQuotedMarkers() throws Exception {
+        String sessionId = "still-active";
+        InterviewSession session = buildInProgressSession(sessionId, 1L);
+        when(interviewSessionMapper.selectOne(any())).thenReturn(session);
+        when(transactionTemplate.execute(any())).thenAnswer(call ->
+                call.<TransactionCallback<?>>getArgument(0).doInTransaction(null));
+        String content = "解释 [i]、[END_INTERVIEW] 的含义 [END_";
+        var emitter = mock(ResponseBodyEmitter.class);
+        interviewService.subscribeAndWriteStream(sessionId, emitter, reactor.core.publisher.Flux.fromArray(content.split("")),
+                new StringBuilder(), new AtomicBoolean(), new AtomicBoolean(), new AtomicReference<>());
+        var events = ArgumentCaptor.forClass(String.class);
+        verify(emitter, atLeastOnce()).send(events.capture());
+        var received = new StringBuilder();
+        for (String event : events.getAllValues()) {
+            var json = objectMapper.readTree(event.substring(event.indexOf("data: ") + 6));
+            if (json.has("content")) received.append(json.get("content").asText());
+        }
+        assertEquals(content, received.toString());
+        verify(interviewMessageService).saveMessage(session, "assistant", content);
+        verify(aiAsyncExecutor, never()).execute(any());
+    }
+
+    @Test
+    void earlyEndRequiresFiveRoundsAndAConsecutiveStreak() {
+        List<InterviewAiService.ChatMessageItem> history = new java.util.ArrayList<>();
+        for (String answer : List.of("项目用了 Redis", "按主键查询", "不知道", "不会")) {
+            history.add(new InterviewAiService.ChatMessageItem("user", answer));
+            assertFalse(InterviewTurnPolicy.assess(history, "不知道").shouldCloseForNonAnswers());
+            history.add(new InterviewAiService.ChatMessageItem("assistant", "具体怎么做？"));
+        }
+        history.add(new InterviewAiService.ChatMessageItem("user", "不知道"));
+        assertTrue(InterviewTurnPolicy.assess(history, "不知道").shouldCloseForNonAnswers());
+        assertEquals(5, InterviewTurnPolicy.assess(history, "不知道").round());
+        assertFalse(InterviewTurnPolicy.assess(history, "用唯一索引避免重复写入").shouldCloseForNonAnswers());
+        assertTrue(InterviewTurnPolicy.isSpokenFarewell("好的，今天的面试就到这里，感谢你的时间。"));
+        assertFalse(InterviewTurnPolicy.isSpokenFarewell("如果再不回答，今天的面试就到这里。"));
     }
 
     @Test
@@ -148,7 +230,7 @@ class InterviewServiceTest {
         };
 
         doThrow(new RuntimeException("DB connection lost"))
-                .when(transactionTemplate).executeWithoutResult(Mockito.any());
+                .when(transactionTemplate).execute(Mockito.any());
 
         interviewService.subscribeAndWriteStream(
                 sessionId, emitter, publisher, fullReply,
@@ -363,7 +445,6 @@ class InterviewServiceTest {
                 eq(userId),
                 eq(false)
         )).thenThrow(new BusinessException(ResultCode.CUSTOM_AI_CALL_FAILED, "自定义 AI 失败"));
-        when(mockInterviewService.generateMockScore(sessionId)).thenReturn(60);
         doAnswer((Answer<Void>) invocation -> {
             Object arg = invocation.getArgument(0);
             if (arg instanceof TransactionCallbackWithoutResult callback) {
@@ -380,33 +461,18 @@ class InterviewServiceTest {
 
         verify(userAiUsageLimitService).checkAndIncrement(userId, UserAiConstants.USAGE_TYPE_INTERVIEW_REPORT);
         verify(userAiUsageLimitService).rollback(userId, UserAiConstants.USAGE_TYPE_INTERVIEW_REPORT);
+        verify(interviewSessionMapper).updateEvaluationReportIfAbsent(eq(sessionId), isNull(),
+                eq("{\"generationStatus\":\"failed\"}"), eq(1), any());
+        verifyNoInteractions(dimensionScoreService, notificationService);
     }
 
     @Test
-    void buildFallbackEvaluationReportShouldIncludeDeepAnalysisFields() throws Exception {
-        String sessionId = "session-fallback";
-        InterviewSession session = new InterviewSession();
-        session.setSessionId(sessionId);
-        session.setUserId(123L);
-        session.setStatus(1);
-        session.setJobRole("Java工程师");
-        session.setDifficulty(2);
-        session.setInterviewMode("normal");
-        session.setCreateTime(LocalDateTime.now());
-        session.setUpdateTime(LocalDateTime.now());
-
-        when(mockInterviewService.generateMockScore(sessionId)).thenReturn(66);
-
-        Method method = InterviewService.class.getDeclaredMethod(
-                "buildFallbackEvaluationReport", InterviewSession.class, com.airesume.server.dto.interview.InterviewJobTargetContext.class, String.class);
-        method.setAccessible(true);
-        InterviewEvaluationReport report = (InterviewEvaluationReport) method.invoke(interviewService, session, null, "AI JSON parse failed");
-
-        assertEquals(3, report.getImmediateActions().size());
-        assertFalse(report.getFollowUpLossPoints().isEmpty());
-        assertFalse(report.getCommonLossPatterns().isEmpty());
-        assertNotNull(report.getProjectExpression());
-        assertNotNull(report.getTechnicalDepth());
+    void retryFailedReportShouldScheduleOnlyOneGenerationAndClearObsoleteScores() {
+        when(interviewSessionMapper.clearFailedReport("old-report", 123L)).thenReturn(1, 0);
+        interviewService.retryFailedReport(123L, "old-report");
+        assertThrows(BusinessException.class, () -> interviewService.retryFailedReport(123L, "old-report"));
+        verify(dimensionScoreMapper).deleteReportScores("old-report");
+        verify(aiAsyncExecutor).execute(any());
     }
 
     @Test

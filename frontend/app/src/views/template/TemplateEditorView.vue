@@ -10,6 +10,8 @@
         <span class="template-name" v-if="currentTemplate">{{ currentTemplate.name }}</span>
       </div>
       <div class="toolbar-right">
+        <span class="draft-status" role="status">{{ draftStatus }}</span>
+        <el-button v-if="hasDraft" text @click="restoreExample">恢复模板示例</el-button>
         <ExportToolbar
           :target-ref="previewRef"
           :file-name="currentTemplate?.name || '简历'"
@@ -58,9 +60,11 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, onUnmounted, watch } from 'vue'
+import { ElMessageBox } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { useTemplateEditorStore } from '@/stores/templateEditor.js'
+import { useUserStore } from '@/stores/user.js'
 import { templates } from '@/data/templates.js'
 import TemplateRenderer from '@/components/template/TemplateRenderer.vue'
 import ResumeEditor from '@/components/template/ResumeEditor.vue'
@@ -70,6 +74,13 @@ import FeatureIcon from '@/components/common/FeatureIcon.vue'
 const route = useRoute()
 const router = useRouter()
 const store = useTemplateEditorStore()
+const userStore = useUserStore()
+const draftStatus = ref('')
+const hasDraft = ref(false)
+let activeKey = ''
+let exampleData = null
+let dirty = false
+let saveTimer
 
 const previewRef = ref(null)
 const templateStyle = ref('')
@@ -86,39 +97,105 @@ const currentTemplate = computed(() => {
   return templates.find(t => t.id === route.params.templateId)
 })
 
-async function loadTemplateData() {
-  const id = route.params.templateId
-  if (!id) return
+function showSavedTime(time) {
+  draftStatus.value = '已保存到本机 ' + new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
 
+function saveDraft() {
+  clearTimeout(saveTimer)
+  if (!activeKey || !dirty) return
   try {
-    // 动态加载内容数据
-    const contentModule = await import(`@/data/contents/${id}.js`)
-    store.loadTemplate(id, contentModule.default)
+    const savedAt = Date.now()
+    localStorage.setItem(activeKey, JSON.stringify({ resumeData: store.resumeData, sectionsConfig: store.sectionsConfig, savedAt }))
+    dirty = false
+    showSavedTime(savedAt)
+  } catch {
+    draftStatus.value = '本机保存失败，请在离开前导出'
+  }
+}
 
-    // 动态加载样式
+const unsubscribe = store.$subscribe(() => {
+  if (!activeKey) return
+  dirty = true
+  hasDraft.value = true
+  draftStatus.value = '正在保存…'
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(saveDraft, 350)
+}, { flush: 'sync' })
+
+watch([() => route.params.templateId, () => userStore.userInfo?.id], async ([id, owner], _, onCleanup) => {
+  saveDraft()
+  activeKey = ''
+  dirty = false
+  hasDraft.value = false
+  draftStatus.value = ''
+  store.$patch({ resumeData: null })
+  let current = true
+  onCleanup(() => { current = false })
+  if (!id || owner == null) return
+  const key = `resume-draft:v1:${owner}:${id}`
+  try {
+    const contentModule = await import(`@/data/contents/${id}.js`)
     const styleModule = await import(`@/data/styles/${id}.css?raw`)
+    if (!current) return
+    exampleData = contentModule.default
+    let draft
+    try {
+      draft = JSON.parse(localStorage.getItem(key))
+    } catch {
+      draftStatus.value = '本机草稿无法读取'
+    }
+    if (draft?.resumeData?.basic && Array.isArray(draft.sectionsConfig)) {
+      store.loadTemplate(id, draft.resumeData, draft.sectionsConfig)
+      hasDraft.value = true
+      showSavedTime(draft.savedAt)
+    } else {
+      store.loadTemplate(id, exampleData)
+    }
     templateStyle.value = styleModule.default
+    activeKey = key
   } catch (e) {
+    if (!current) return
     console.error('加载模板失败:', e)
     router.push('/templates')
   }
+}, { immediate: true })
+
+async function restoreExample() {
+  const key = activeKey
+  try {
+    await ElMessageBox.confirm('恢复后将清除此模板的本机草稿。', '恢复模板示例', { confirmButtonText: '恢复', cancelButtonText: '取消' })
+  } catch { return }
+  if (!key || key !== activeKey) return
+  try {
+    localStorage.removeItem(key)
+  } catch {
+    draftStatus.value = '清除草稿失败'
+    return
+  }
+  clearTimeout(saveTimer)
+  activeKey = ''
+  store.loadTemplate(store.templateId, exampleData)
+  activeKey = key
+  dirty = false
+  hasDraft.value = false
+  draftStatus.value = ''
 }
 
 function goBack() {
   router.push('/templates')
 }
 
-onMounted(() => {
-  loadTemplateData()
-})
+window.addEventListener('pagehide', saveDraft)
 
 onUnmounted(() => {
+  saveDraft()
+  activeKey = ''
+  unsubscribe()
+  window.removeEventListener('pagehide', saveDraft)
   mobileQuery.removeEventListener('change', updateMobile)
 })
 
-watch(() => route.params.templateId, () => {
-  loadTemplateData()
-})
 </script>
 
 <style scoped>
@@ -133,10 +210,23 @@ watch(() => route.params.templateId, () => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
   padding: 8px 16px;
   background: var(--bg-header);
   border-bottom: 1px solid var(--border-card);
   flex-shrink: 0;
+}
+
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.draft-status {
+  color: var(--text-muted);
+  font-size: 12px;
 }
 
 .toolbar-left {

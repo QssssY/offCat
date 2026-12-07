@@ -45,8 +45,10 @@ const SECTION_SPECS = [
 
 const DISPLAY_ORDER = ['education', 'experience', 'project', 'skill', 'campus', 'honor', 'evaluation']
 const RESUME_START_KEYS = new Set(['profile', 'education', 'experience', 'project', 'skill', 'honor', 'evaluation'])
-const EDUCATION_DEGREE_TOKENS = ['博士', '硕士', '研究生', '本科', '专科', '大专', '中专', '高中']
-const EDUCATION_STATUS_TOKENS = ['大一', '大二', '大三', '大四', '在读', '应届']
+const EDUCATION_LEVELS = [
+  '博士', '硕士', '研究生', '本科', '专科', '大专', '中专', '高中',
+  '大一', '大二', '大三', '大四', '在读', '应届',
+]
 const CERTIFICATE_KEYWORDS = ['证书', '资格证', '计算机二级', '程序员', '软考', '英语四级', '英语六级', '普通话']
 const DATE_RANGE_SOURCE = String.raw`\d{4}[年./-]\d{1,2}[月]?\s*[-~至]\s*(?:\d{4}[年./-]\d{1,2}[月]?|至今|现在)`
 const DATE_RANGE_PATTERN = new RegExp(`^${DATE_RANGE_SOURCE}$`)
@@ -70,7 +72,7 @@ const TITLE_GARBAGE_SUFFIX_PATTERN = /[】\])）:\s：]+$/
 const TRAILING_METADATA_START_PATTERN = /\s*(?:\(String\)|\(LocalDateTime\)|\(Integer\)|<==\s*Updates:|仅基于简历\(String\)|\[(?=")|\{(?="))/u
 
 const EDUCATION_ROW_COMPACT_PATTERN = new RegExp(
-  `^(.+?)\\s+(\\S+)\\s+(\\u535A\\u58EB|\\u7855\\u58EB|\\u7814\\u7A76\\u751F|\\u672C\\u79D1|\\u4E13\\u79D1|\\u5927\\u4E13|\\u4E2D\\u4E13|\\u9AD8\\u4E2D|\\u5927\\u4E00|\\u5927\\u4E8C|\\u5927\\u4E09|\\u5927\\u56DB|\\u5728\\u8BFB|\\u5E94\\u5C4A)\\s*[\\uFF08(]?(${DATE_RANGE_SOURCE})[\\uFF09)]?$`,
+  `^(.+?)\\s+(\\S+)\\s+(${EDUCATION_LEVELS.join('|')})\\s*[（(]?(${DATE_RANGE_SOURCE})[）)]?$`,
 )
 const TRAILING_METADATA_LINE_PATTERNS = [
   /^\[(?=")/,
@@ -91,7 +93,7 @@ const escapeHtml = (value) => {
     .replace(/'/g, '&#39;')
 }
 
-const wrapParagraphHtml = (value) => {
+export const wrapParagraphHtml = (value) => {
   return `<p>${escapeHtml(value).replace(/\n/g, '<br>')}</p>`
 }
 
@@ -368,9 +370,18 @@ const resolveSectionTitle = (key, sourceTitles) => {
   return '实习经历'
 }
 
-const isEducationDate = (token) => DATE_RANGE_PATTERN.test(String(token || '').trim())
+const isDateRange = (token) => DATE_RANGE_PATTERN.test(String(token || '').trim())
 
-const normalizeEducationToken = (value) => String(value || '').replace(/\s+/g, ' ').trim()
+const normalizeEntryToken = (value) => String(value || '').replace(/\s+/g, ' ').trim()
+
+const splitTrailingDate = (line) => {
+  const match = line.match(DATE_RANGE_TAIL_PATTERN)
+  if (!match) return null
+
+  const date = normalizeEntryToken(match[1])
+  const prefix = line.slice(0, match.index).trim().replace(/[（(\s]+$/, '').trim()
+  return { prefix, date }
+}
 
 const parseEducationRow = (line) => {
   if (!line || isLabelLine(line) || isListItem(line)) {
@@ -378,51 +389,41 @@ const parseEducationRow = (line) => {
   }
 
   const inlineItems = splitInlineItems(line)
-  if (inlineItems.length === 4 && inlineItems.some(isEducationDate)) {
-    return inlineItems.map(normalizeEducationToken)
+  if (inlineItems.length === 4 && inlineItems.some(isDateRange)) {
+    return inlineItems.map(normalizeEntryToken)
   }
 
   const compactMatch = line.match(EDUCATION_ROW_COMPACT_PATTERN)
   if (compactMatch) {
-    return [compactMatch[1], compactMatch[2], compactMatch[3], compactMatch[4]].map(normalizeEducationToken)
+    return compactMatch.slice(1).map(normalizeEntryToken)
   }
 
-  const dateMatch = line.match(DATE_RANGE_TAIL_PATTERN)
-  if (!dateMatch) {
+  const datedEntry = splitTrailingDate(line)
+  if (!datedEntry) {
     return null
   }
 
-  const date = normalizeEducationToken(dateMatch[1])
-  const prefix = line
-    .slice(0, dateMatch.index)
-    .trim()
-    .replace(/[（(\s]+$/, '')
-    .trim()
-  const thirdToken =
-    [...EDUCATION_DEGREE_TOKENS, ...EDUCATION_STATUS_TOKENS].find((item) => prefix.endsWith(item)) || ''
-  if (!thirdToken) {
+  const { prefix, date } = datedEntry
+  const level = EDUCATION_LEVELS.find(item => prefix.endsWith(item))
+  if (!level) {
     return null
   }
 
-  const head = prefix.slice(0, -thirdToken.length).trim()
+  const head = prefix.slice(0, -level.length).trim()
   const headTokens = head.split(/\s+/).filter(Boolean)
   if (headTokens.length >= 2) {
     const major = headTokens.pop()
     const school = headTokens.join(' ')
-    if (school && major) {
-      return [school, major, thirdToken, date]
-    }
+    return [school, major, level, date]
   }
 
   const compactMajorMatch = head.match(/^(.+?(?:大学|学院|学校))(.+?专业)$/)
   if (compactMajorMatch) {
-    return [compactMajorMatch[1], compactMajorMatch[2], thirdToken, date].map(normalizeEducationToken)
+    return [compactMajorMatch[1], compactMajorMatch[2], level, date].map(normalizeEntryToken)
   }
 
   return null
 }
-
-const normalizeEntryToken = (value) => String(value || '').replace(/\s+/g, ' ').trim()
 
 const parseExperienceOrProjectRow = (line, allowRoleless = false) => {
   if (!line || isLabelLine(line) || isListItem(line)) {
@@ -430,52 +431,34 @@ const parseExperienceOrProjectRow = (line, allowRoleless = false) => {
   }
 
   const inlineItems = splitInlineItems(line)
-  if (inlineItems.length === 3 && isEducationDate(inlineItems[2])) {
+  if (inlineItems.length === 3 && isDateRange(inlineItems[2])) {
     return inlineItems.map(normalizeEntryToken)
   }
 
-  // 处理 campus 格式："角色 | 2024.09-至今:描述" 或 "角色 | 2024.09-至今"
   if (inlineItems.length >= 2) {
     const lastItem = inlineItems[inlineItems.length - 1]
-    const innerDateMatch = lastItem.match(DATE_RANGE_TAIL_PATTERN)
-    if (innerDateMatch) {
-      const date = normalizeEntryToken(innerDateMatch[1])
-      const title = inlineItems.length > 2 ? inlineItems[1] : inlineItems[0]
-      return [normalizeEntryToken(title), '', date]
-    }
-    // 日期后跟冒号："2024.09-至今:负责..."
-    const colonDateMatch = lastItem.match(
+    // 优先使用行尾日期，再尝试描述前的日期。
+    const dateMatch = lastItem.match(DATE_RANGE_TAIL_PATTERN) || lastItem.match(
       /([（(]?\d{4}[年.\-]\d{1,2}[月]?\s*[-~至]\s*\d{4}[年./-]\d{1,2}[月]?[）)]?)\s*[:：]/
     )
-    if (colonDateMatch) {
-      const date = normalizeEntryToken(colonDateMatch[1])
+    if (dateMatch) {
+      const date = normalizeEntryToken(dateMatch[1])
       const title = inlineItems.length > 2 ? inlineItems[1] : inlineItems[0]
       return [normalizeEntryToken(title), '', date]
     }
   }
 
-  const dateMatch = line.match(DATE_RANGE_TAIL_PATTERN)
-  if (!dateMatch) {
+  const datedEntry = splitTrailingDate(line)
+  if (!datedEntry?.prefix) {
     return null
   }
 
-  const date = normalizeEntryToken(dateMatch[1])
-  const prefix = line
-    .slice(0, dateMatch.index)
-    .trim()
-    .replace(/[（(\s]+$/, '')
-    .trim()
-  if (!prefix) {
-    return null
-  }
-
+  const { prefix, date } = datedEntry
   const parts = prefix.split(/\s+/).filter(Boolean)
   if (parts.length >= 2) {
     const role = parts.pop()
     const title = parts.join(' ')
-    if (title && role) {
-      return [title, role, date]
-    }
+    return [title, role, date]
   }
 
   if (allowRoleless) {

@@ -381,6 +381,12 @@ public class InterviewController {
         return Result.success();
     }
 
+    @PostMapping("/session/{sessionId}/report/retry")
+    public Result<Void> retryReport(@PathVariable String sessionId, Authentication authentication) {
+        interviewService.retryFailedReport((Long) authentication.getPrincipal(), sessionId);
+        return Result.success();
+    }
+
     /**
      * 获取分页历史记录。
      */

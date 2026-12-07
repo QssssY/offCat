@@ -174,7 +174,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { adminBanUser, adminHidePost, getPostDetail, togglePostLike, togglePostFavorite } from '@/api/community'
 import { useUserStore } from '@/stores/user'
 import AdminUserBanDialog from '@/components/admin/AdminUserBanDialog.vue'
@@ -185,8 +185,7 @@ import { optimizedImages } from '@/utils/optimizedImages'
 import { formatTime, categoryLabel } from '@/utils/community'
 import {
   DETAIL_TITLE_COLLAPSE_LENGTH,
-  normalizeAdminHideReason,
-  validateAdminHideReason
+  promptAdminHideReason
 } from '@/utils/communityAdminHide'
 
 const defaultAvatar = optimizedImages.userAvatar.webp
@@ -270,18 +269,6 @@ const handleFavorite = async () => {
 const handleShare = () => {
   shareLink.value = window.location.href
   showShareDialog.value = true
-}
-
-const promptAdminHideReason = async () => {
-  const { value } = await ElMessageBox.prompt('请填写下架原因，系统会通知发帖用户。', '下架帖子', {
-    confirmButtonText: '确认下架',
-    cancelButtonText: '取消',
-    inputType: 'textarea',
-    inputPlaceholder: '请填写200字以内的下架原因',
-    inputValidator: validateAdminHideReason,
-    type: 'warning'
-  })
-  return normalizeAdminHideReason(value)
 }
 
 const handleAdminHide = async () => {

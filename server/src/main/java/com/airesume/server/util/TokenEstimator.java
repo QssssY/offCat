@@ -31,8 +31,6 @@ public class TokenEstimator {
     private static final double ENGLISH_TOKENS_PER_CHAR = 0.25;
     /** 代码符号 token 系数 */
     private static final double CODE_TOKENS_PER_CHAR = 0.35;
-    /** 数字 token 系数 */
-    private static final double NUMBER_TOKENS_PER_CHAR = 0.25;
 
     /** 默认最大上下文 token 数（适用于 DeepSeek-V3 等 8K 上下文模型） */
     public static final int DEFAULT_MAX_TOKENS = 8192;
@@ -46,37 +44,20 @@ public class TokenEstimator {
      * @return 预估 token 数，向上取整
      */
     public int estimateTokens(String text) {
-        if (text == null || text.isEmpty()) {
-            return 0;
-        }
-
+        int length = text == null ? 0 : text.length();
         int chineseCount = 0;
-        int englishCount = 0;
-        int numberCount = 0;
         int codeCount = 0;
-        int otherCount = 0;
-
-        // 逐字符分类统计，按字符类型应用不同系数
-        for (char c : text.toCharArray()) {
+        for (int i = 0; i < length; i++) {
+            char c = text.charAt(i);
             if (isChinese(c)) {
                 chineseCount++;
-            } else if (isEnglishLetter(c)) {
-                englishCount++;
-            } else if (isDigit(c)) {
-                numberCount++;
-            } else if (isCodeChar(c)) {
+            } else if (c < 128 && isCodeChar(c)) {
                 codeCount++;
-            } else {
-                otherCount++;
             }
         }
-
         double tokens = chineseCount * CHINESE_TOKENS_PER_CHAR
-                + englishCount * ENGLISH_TOKENS_PER_CHAR
-                + numberCount * NUMBER_TOKENS_PER_CHAR
                 + codeCount * CODE_TOKENS_PER_CHAR
-                + otherCount * ENGLISH_TOKENS_PER_CHAR;
-
+                + (length - chineseCount - codeCount) * ENGLISH_TOKENS_PER_CHAR;
         return (int) Math.ceil(tokens);
     }
 
@@ -114,7 +95,7 @@ public class TokenEstimator {
      * 确保截断后实际 token 数不超过 maxTokens。
      */
     public String safeTruncate(String text, int maxTokens) {
-        if (text == null || text.isEmpty()) {
+        if (text == null || text.isEmpty() || text.length() * CHINESE_TOKENS_PER_CHAR <= maxTokens) {
             return text;
         }
 
@@ -165,20 +146,8 @@ public class TokenEstimator {
 
     /** 判断字符是否为中文字符（CJK 统一表意文字区） */
     private boolean isChinese(char c) {
-        return Character.UnicodeBlock.of(c) == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS
-                || Character.UnicodeBlock.of(c) == Character.UnicodeBlock.CJK_COMPATIBILITY_IDEOGRAPHS
-                || Character.UnicodeBlock.of(c) == Character.UnicodeBlock.CJK_RADICALS_SUPPLEMENT
-                || Character.UnicodeBlock.of(c) == Character.UnicodeBlock.CJK_SYMBOLS_AND_PUNCTUATION;
-    }
-
-    /** 判断字符是否为英文字母 */
-    private boolean isEnglishLetter(char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-    }
-
-    /** 判断字符是否为数字 */
-    private boolean isDigit(char c) {
-        return c >= '0' && c <= '9';
+        return (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF)
+                || (c >= 0x2E80 && c <= 0x2EFF) || (c >= 0x3000 && c <= 0x303F);
     }
 
     /** 判断字符是否为代码常用符号（括号、引号、运算符等） */
