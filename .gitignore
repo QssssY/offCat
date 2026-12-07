@@ -147,15 +147,56 @@ server/Thumbs.db
 /.worktrees/
 
 # Agent / 工具私有配置与本地记忆
+/.agents/
 /.claude/
 /frontend/.claude/
 /.workbuddy/
 /memory/
 /pets/
+/AGENTS.md
+/CLAUDE.md
+/server/CLAUDE.md
+
+# 内部开发规则、任务进度与历史修复记录仅保留在本地
+/runtime/
+/frontend/runtime/
+/tasks/
+/frontend/tasks/
+/archive/tasks/
+/frontend/archive/tasks/
+/fixes/
+/frontend/docs/
+/task-*.md
+/TASK_*.md
+/stage.md
+/frontend/task-*.md
+/frontend/TASK_*.md
+/frontend/stage.md
+/PROJECT_SUMMARY.txt
+/develop-project.txt
+
+# 开发方案、审查报告与验收过程资料
+/docs/dev/
+/docs/superpowers/
+/docs/acceptance/
+/docs/CODE_REVIEW_*.md
+/docs/FRONTEND_UI_REFACTOR_PLAN.md
+/docs/backend-performance-optimization-plan.md
+/docs/TEST_CHECKLIST.md
+/docs/DELIVERY_SUMMARY.md
+/server/src/test/java/com/airesume/server/TEST_CASES_SUMMARY.md
+
+# 本地诊断输出
+/server/classpath.txt
+/server/compile_error.txt
+/server/diagnostic-api-results.txt
 
 # 临时导出与设计草稿
 /tmp-pencil-export/
 /design-md-tmp/
+/output/
+/docs/offCat项目方案文档.docx
+/docs/offCat课堂演讲讲稿.docx
 
 # 含测试账号明文口令
 /frontend/测试用户.txt

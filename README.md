@@ -126,7 +126,7 @@ npm run dev
 | [server](server) | Spring Boot 后端服务 |
 | [server/db/schema.sql](server/db/schema.sql) | 数据库结构与基础种子数据 |
 | [docs/screenshots](docs/screenshots) | README 使用的桌面与移动端截图 |
-| [docs](docs) | 公开说明、API、演示、测试与验收文档 |
+| [docs](docs) | API 说明、演示指南与界面截图 |
 
 仓库保留前后端的开发历史，两个应用分别位于 `frontend/app` 与 `server`。
 
@@ -143,9 +143,6 @@ npm run dev
 | [管理端接口](docs/api/TASK_06A_ADMIN_API.md) | `/api/admin` 后台配置、运营、监控、审核、TTS 与统计接口 |
 | [演示指南](docs/DEMO_GUIDE.md) | 当前项目的本地演示准备、账号准备与演示要点 |
 | [演示流程](docs/DEMO_FLOW.md) | 可按顺序执行的全栈功能演示路线 |
-| [测试清单](docs/TEST_CHECKLIST.md) | 前后端构建、单测、接口、安全与核心链路检查项 |
-| [验收清单](docs/acceptance/TASK_06_ACCEPTANCE_CHECKLIST.md) | 当前全栈项目验收项 |
-| [交付总结](docs/DELIVERY_SUMMARY.md) | 当前仓库能力、边界、运行条件与交付说明 |
 
 ## 常用验证命令
 
