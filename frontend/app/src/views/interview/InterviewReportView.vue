@@ -40,12 +40,21 @@
       </div>
     </div>
 
+    <div v-else-if="reportFailed" class="error-section">
+      <div class="error-card">
+        <div class="error-title">报告生成失败，暂无评分</div>
+        <div class="error-desc">面试记录已保存。</div>
+        <div class="error-actions">
+          <el-button v-if="sessionData?.userId" type="primary" :loading="retryingReport" @click="retryFailedReport">重新生成报告</el-button>
+          <el-button @click="goBack">返回</el-button>
+        </div>
+      </div>
+    </div>
+
     <div v-else-if="isReportGenerating" class="generating-section">
       <AiLoadingState
         title="报告生成中"
-        :stages="interviewStages"
-        :currentStageIndex="reportStageIndex"
-        :messages="interviewLoadingMessages"
+        :messages="['面试记录已保存，你可以稍后从面试历史查看报告。']"
         :showElapsedTime="true"
         :showRefreshButton="true"
         :refreshLoading="refreshingReport"
@@ -53,6 +62,7 @@
       >
         <template #actions>
           <el-button size="small" @click="goToSession">查看会话</el-button>
+          <el-button size="small" @click="goBack">返回面试历史</el-button>
         </template>
       </AiLoadingState>
     </div>
@@ -537,6 +547,7 @@
 </template>
 
 <script setup>
+import { parseInterviewFeedback } from '@/utils/interviewFeedback'
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -545,7 +556,7 @@ import {
   DIFFICULTY_KEY_MAP,
 } from "@/constants/interview";
 import { ElMessage } from "element-plus";
-import { getInterviewSession, getInterviewSessionStatus } from "@/api/interview";
+import { getInterviewSession, getInterviewSessionStatus, retryInterviewReport } from "@/api/interview";
 import RadarChart from "@/components/resume/RadarChart.vue";
 import RadarScorePanel from "@/components/resume/RadarScorePanel.vue";
 import AiLoadingState from "@/components/common/AiLoadingState.vue";
@@ -562,6 +573,7 @@ const error = ref("");
 const sessionData = ref(null);
 const reportPolling = ref(false);
 const refreshingReport = ref(false);
+const retryingReport = ref(false);
 const reportPollRounds = ref(0);
 const replayExpanded = ref(false);
 const roundReviewsExpanded = ref(false);
@@ -596,35 +608,17 @@ const parsedReport = computed(() => {
   return report;
 });
 
-const hasReport = computed(() => parsedReport.value !== null);
-const shouldPollReport = computed(() => isEnded.value && !hasReport.value);
+const reportFailed = computed(() => {
+  const report = parsedReport.value;
+  return report?.generationStatus === "failed" ||
+    String(report?.finalVerdict || "").startsWith("AI 深度报告生成失败，当前为基础评估：") ||
+    report?.finalVerdict === "评价生成失败，暂无结论";
+});
+const hasReport = computed(() => parsedReport.value !== null && !reportFailed.value);
+const shouldPollReport = computed(() => isEnded.value && parsedReport.value === null);
 const isReportGenerating = computed(
   () => isEnded.value && !hasReport.value && reportPolling.value
 );
-
-// ---- AiLoadingState 相关 ----
-/** 面试报告阶段定义 */
-const interviewStages = [
-  { key: "organizing", label: "整理面试记录" },
-  { key: "evaluating", label: "AI 评估中" },
-  { key: "generating", label: "生成评估报告" },
-];
-
-/** 当前阶段索引：基于轮询轮次 */
-const reportStageIndex = computed(() => {
-  if (reportPollRounds.value <= 3) return 0;
-  if (reportPollRounds.value <= 10) return 1;
-  return 2;
-});
-
-/** 轮播鼓励文案 */
-const interviewLoadingMessages = [
-  "正在整理你的面试问答记录...",
-  "AI 正在评估你的回答质量...",
-  "正在生成各维度评分...",
-  "正在撰写个性化反馈建议...",
-  "报告马上就绪...",
-];
 
 const displayScoreValue = computed(() => {
   const score = sessionData.value?.comprehensiveScore;
@@ -739,34 +733,12 @@ const reportImmediateActions = computed(() =>
 );
 const replayRounds = computed(() => sessionData.value?.replayRounds || []);
 
-const stripFollowUpPrefix = (content = "") => {
-  return String(content || "")
-    .trim()
-    .replace(/^(追问|问题)[:：]\s*/u, "");
-};
-
-const parseReplayFeedback = (content = "") => {
-  const text = String(content || "");
-  const match = text.match(/<FEEDBACK>\s*([\s\S]*?)\s*<\/FEEDBACK>/i);
-  if (!match) {
-    return {
-      mainContent: stripFollowUpPrefix(text),
-      feedbackContent: "",
-    };
-  }
-
-  return {
-    mainContent: stripFollowUpPrefix(text.replace(match[0], "")),
-    feedbackContent: match[1].replace(/^本题反馈[:：]\s*/u, "").trim(),
-  };
-};
-
 const getReplayQuestionDisplay = (item) => {
-  return parseReplayFeedback(item?.questionContent || "");
+  return parseInterviewFeedback(item?.questionContent || "");
 };
 
 const getReplayFeedbackDisplay = (item) => {
-  return parseReplayFeedback(item?.feedbackContent || "");
+  return parseInterviewFeedback(item?.feedbackContent || "");
 };
 
 const replayRoundKey = (item) => {
@@ -915,6 +887,19 @@ const startReportPolling = () => {
   reportPolling.value = true;
   reportPollRounds.value = 0;
   scheduleNextReportPoll();
+};
+
+const retryFailedReport = async () => {
+  if (retryingReport.value) return;
+  retryingReport.value = true;
+  try {
+    await retryInterviewReport(sessionId.value);
+    sessionData.value = { ...sessionData.value, comprehensiveScore: null, evaluationReport: null };
+  } catch {
+    await fetchSessionDetail({ showLoading: false, silentError: true });
+  } finally {
+    retryingReport.value = false;
+  }
 };
 
 const getNextReportPollDelay = () =>

@@ -117,7 +117,7 @@ public class InterviewMessageService {
         return interviewChatLogMapper.selectList(new QueryWrapper<InterviewChatLog>()
                 .eq("session_id", sessionId)
                 .eq("is_deleted", 0)
-                .orderByAsc("create_time"));
+                .orderByAsc("create_time", "id"));
     }
 
     /**

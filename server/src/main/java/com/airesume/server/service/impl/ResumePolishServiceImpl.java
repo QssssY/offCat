@@ -17,7 +17,6 @@ import com.airesume.server.service.ResumeAiService;
 import com.airesume.server.service.ResumeContentExtractor;
 import com.airesume.server.service.ResumeJobMatchService;
 import com.airesume.server.service.ResumePolishService;
-import com.airesume.server.service.resume.ResumeParseResult;
 import com.airesume.server.util.TextNormalizeUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -63,31 +62,7 @@ public class ResumePolishServiceImpl extends ServiceImpl<ResumePolishRecordMappe
 
     @Override
     public ResumePolishAnalyzeResponse analyzeResumePolish(Long userId, ResumePolishAnalyzeRequest request) {
-        // 阶段1：加载任务、校验输入（非事务）
-        Long resumeTaskId = parseResumeTaskId(request.getResumeTaskId());
-        ResumeDiagnosisTask task = loadOwnedTask(userId, resumeTaskId);
-
-        String resumeText = resolveResumeText(task, request.getResumeText());
-        if (resumeText.isBlank()) {
-            throw new BusinessException("简历文本不能为空");
-        }
-
-        ResumeJobMatchRecord latestJobMatchRecord = findLatestJobMatchRecord(userId, resumeTaskId);
-        String jdText = TextNormalizeUtil.normalizeText(request.getJdText());
-        if (jdText.isBlank() && latestJobMatchRecord != null) {
-            jdText = TextNormalizeUtil.normalizeText(latestJobMatchRecord.getJdText());
-        }
-
-        ResumeJobMatchAnalyzeResponse latestJobMatchAnalysis =
-                resumeJobMatchService.getLatestAnalysis(userId, resumeTaskId);
-        String sourceType = jdText.isBlank() ? SOURCE_TYPE_RESUME_ONLY : SOURCE_TYPE_RESUME_WITH_JD;
-
-        // 阶段2：AI 调用（非事务）— 不持有数据库连接
-        ResumePolishAiResult aiResult = resumeAiService.polishResume(
-                resumeText, jdText, latestJobMatchAnalysis, userId, Boolean.TRUE.equals(request.getFallbackToPlatform()));
-
-        // 阶段3：保存结果（事务内）
-        return self.savePolishResult(userId, resumeTaskId, resumeText, jdText, sourceType, aiResult);
+        return analyzeResumePolish(userId, request, null);
     }
 
     /**
@@ -181,39 +156,6 @@ public class ResumePolishServiceImpl extends ServiceImpl<ResumePolishRecordMappe
     }
 
     /**
-     * 文本优先级：前端显式传入 > 任务缓存文本 > 统一解析链路。
-     */
-    private String resolveResumeText(ResumeDiagnosisTask task, String requestResumeText) {
-        String resumeText = TextNormalizeUtil.normalizeText(requestResumeText);
-        if (!resumeText.isBlank()) {
-            return resumeText;
-        }
-
-        resumeText = TextNormalizeUtil.normalizeText(task.getResumeText());
-        if (!resumeText.isBlank()) {
-            return resumeText;
-        }
-
-        return TextNormalizeUtil.normalizeText(parseAndCacheResume(task).getText());
-    }
-
-    /**
-     * 当任务缺少缓存文本时，统一走新的混合解析链路并回写任务缓存。
-     */
-    private ResumeParseResult parseAndCacheResume(ResumeDiagnosisTask task) {
-        if (task == null || task.getFileUrl() == null || task.getFileUrl().isBlank()) {
-            throw new BusinessException("简历文件不存在，无法解析");
-        }
-
-        ResumeParseResult parseResult = resumeContentExtractor.extract(task.getFileUrl());
-        task.setResumeText(parseResult.getText());
-        task.setParseMode(parseResult.getParseMode());
-        task.setParseMessage(parseResult.getParseMessage());
-        resumeDiagnosisTaskMapper.updateById(task);
-        return parseResult;
-    }
-
-    /**
      * 读取最近一次 JD 匹配记录，用于回退提取 JD 原文快照。
      */
     private ResumeJobMatchRecord findLatestJobMatchRecord(Long userId, Long resumeTaskId) {
@@ -228,35 +170,6 @@ public class ResumePolishServiceImpl extends ServiceImpl<ResumePolishRecordMappe
                 .orderByDesc(ResumeJobMatchRecord::getCreateTime)
                 .last("limit 1");
         return resumeJobMatchRecordMapper.selectOne(wrapper);
-    }
-
-    private ResumeDiagnosisTask loadOwnedTask(Long userId, Long resumeTaskId) {
-        ResumeDiagnosisTask task = resumeDiagnosisTaskMapper.selectOne(new LambdaQueryWrapper<ResumeDiagnosisTask>()
-                // 润色链路需要任务缓存文本，避免大字段默认不加载导致重复解析。
-                .select(ResumeDiagnosisTask::getId, ResumeDiagnosisTask::getUserId,
-                        ResumeDiagnosisTask::getFileUrl, ResumeDiagnosisTask::getResumeText,
-                        ResumeDiagnosisTask::getParseMode, ResumeDiagnosisTask::getParseMessage,
-                        ResumeDiagnosisTask::getIsDeleted)
-                .eq(ResumeDiagnosisTask::getId, resumeTaskId)
-                .last("limit 1"));
-        if (task == null) {
-            throw new BusinessException("简历诊断任务不存在");
-        }
-        if (!Objects.equals(task.getUserId(), userId)) {
-            throw new BusinessException("无权访问该简历诊断任务");
-        }
-        return task;
-    }
-
-    private Long parseResumeTaskId(String resumeTaskId) {
-        if (resumeTaskId == null || resumeTaskId.isBlank()) {
-            throw new BusinessException("简历诊断任务 ID 不能为空");
-        }
-        try {
-            return Long.parseLong(resumeTaskId);
-        } catch (NumberFormatException e) {
-            throw new BusinessException("简历诊断任务 ID 格式不正确");
-        }
     }
 
     /**
@@ -289,10 +202,11 @@ public class ResumePolishServiceImpl extends ServiceImpl<ResumePolishRecordMappe
             Consumer<ResumePolishProgressEvent> progressConsumer) {
         emitProgress(progressConsumer, "preparing", "preparing", "正在准备简历与岗位信息", 20, null);
 
-        Long resumeTaskId = parseResumeTaskId(request.getResumeTaskId());
-        ResumeDiagnosisTask task = loadOwnedTask(userId, resumeTaskId);
+        Long resumeTaskId = ResumeTaskSource.parseResumeTaskId(request.getResumeTaskId());
+        ResumeDiagnosisTask task = ResumeTaskSource.loadOwnedTask(resumeDiagnosisTaskMapper, userId, resumeTaskId);
 
-        String resumeText = resolveResumeText(task, request.getResumeText());
+        String resumeText = ResumeTaskSource.resolveResumeText(task, request.getResumeText(),
+                resumeContentExtractor, resumeDiagnosisTaskMapper);
         if (resumeText.isBlank()) {
             throw new BusinessException("简历文本不能为空");
         }

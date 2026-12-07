@@ -1,5 +1,7 @@
 package com.airesume.server.controller;
 
+import static com.airesume.server.util.TextNormalizeUtil.trimToNull;
+
 import com.airesume.server.common.result.Result;
 import com.airesume.server.common.util.BatchValidator;
 import com.airesume.server.dto.admin.AdminNotificationCreateRequest;
@@ -49,9 +51,9 @@ public class AdminNotificationController {
             @RequestParam(required = false) String targetType,
             @RequestParam(required = false) String keyword,
             Authentication authentication) {
-        String safeType = normalizeOptionalText(type);
-        String safeTargetType = normalizeOptionalText(targetType);
-        String safeKeyword = normalizeOptionalText(keyword);
+        String safeType = trimToNull(type);
+        String safeTargetType = trimToNull(targetType);
+        String safeKeyword = trimToNull(keyword);
         log.info("Admin get notification list, page: {}, size: {}, type: {}, status: {}, targetType: {}, keyword: {}",
                 page, size, safeType, status, safeTargetType, safeKeyword);
 
@@ -220,14 +222,6 @@ public class AdminNotificationController {
             );
         }
         log.info("Broadcast sent to {} users, notificationId: {}", targetUsers.size(), notification.getId());
-    }
-
-    private String normalizeOptionalText(String value) {
-        if (value == null) {
-            return null;
-        }
-        String normalized = value.trim();
-        return normalized.isEmpty() ? null : normalized;
     }
 
     private boolean isSupportedNotificationType(String type) {

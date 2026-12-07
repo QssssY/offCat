@@ -1,3 +1,5 @@
+import { ElMessageBox } from 'element-plus'
+
 export const ADMIN_HIDE_REASON_MAX_LENGTH = 200
 
 export const DETAIL_TITLE_COLLAPSE_LENGTH = 80
@@ -12,3 +14,15 @@ export const validateAdminHideReason = (value) => {
 }
 
 export const normalizeAdminHideReason = (value) => value.trim()
+
+export async function promptAdminHideReason() {
+  const { value } = await ElMessageBox.prompt('请填写下架原因，系统会通知发帖用户。', '下架帖子', {
+    confirmButtonText: '确认下架',
+    cancelButtonText: '取消',
+    inputType: 'textarea',
+    inputPlaceholder: '请填写200字以内的下架原因',
+    inputValidator: validateAdminHideReason,
+    type: 'warning'
+  })
+  return normalizeAdminHideReason(value)
+}

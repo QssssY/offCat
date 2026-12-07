@@ -1,3 +1,22 @@
+function formatTimeToMinute(value, includeYear) {
+  if (!value) return ''
+  return new Date(value).toLocaleString('zh-CN', {
+    ...(includeYear ? { year: 'numeric' } : {}),
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+export function formatActivityTime(value) {
+  return formatTimeToMinute(value, false)
+}
+
+export function formatHistoryTime(value) {
+  return formatTimeToMinute(value, true)
+}
+
 export function formatDate(value, format = 'full') {
   if (!value) return '-'
   const date = new Date(value)

@@ -17,9 +17,7 @@
         var t = localStorage.getItem('theme');
         var fs = localStorage.getItem('followSystem');
         var dark;
-        if (fs === 'true') {
-          dark = matchMedia('(prefers-color-scheme:dark)').matches;
-        } else if (t === 'system') {
+        if (fs === 'true' || t === 'system') {
           dark = matchMedia('(prefers-color-scheme:dark)').matches;
         } else {
           dark = t === 'dark';

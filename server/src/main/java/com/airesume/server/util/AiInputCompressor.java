@@ -171,13 +171,7 @@ public class AiInputCompressor {
                 if (!extracted.isEmpty() && extractedInfo.add(extracted)) {
                     compressed.append(trimmed).append("\n");
                 }
-            } else if (containsAny(lower, "教育背景", "学历", "毕业院校")) {
-                compressed.append(trimmed).append("\n");
-            } else if (containsAny(lower, "工作经历", "工作经验")) {
-                compressed.append(trimmed).append("\n");
-            } else if (containsAny(lower, "项目经历", "项目经验")) {
-                compressed.append(trimmed).append("\n");
-            } else if (containsAny(lower, "技能", "专业技能", "技术技能")) {
+            } else if (containsAny(lower, "教育背景", "学历", "毕业院校", "工作经历", "工作经验", "项目经历", "项目经验", "技能")) {
                 compressed.append(trimmed).append("\n");
             } else if (containsAny(lower, "自我评价", "个人总结")) {
                 // 自我评价通常较空泛，超过 100 字进行截断
@@ -191,13 +185,7 @@ public class AiInputCompressor {
             }
         }
 
-        String result = compressed.toString();
-        // 若仍超 token 限制，进行安全截断
-        if (TokenEstimator.needsTruncation(result, maxTokens)) {
-            result = TokenEstimator.safeTruncate(result, maxTokens);
-        }
-
-        return result;
+        return TokenEstimator.safeTruncate(compressed.toString(), maxTokens);
     }
 
     /**

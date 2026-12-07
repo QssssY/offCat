@@ -26,6 +26,29 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("TokenEstimator 工具类测试")
 class TokenEstimatorTest {
 
+    @Test
+    void everyUtf16CodeUnitKeepsItsOriginalWeight() {
+        String symbols = "{}[]();,.:\"'<>/\\=+-*&|^%$#@!?_`";
+        for (int i = Character.MIN_VALUE; i <= Character.MAX_VALUE; i++) {
+            char c = (char) i;
+            var block = Character.UnicodeBlock.of(c);
+            boolean chinese = block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS
+                    || block == Character.UnicodeBlock.CJK_COMPATIBILITY_IDEOGRAPHS
+                    || block == Character.UnicodeBlock.CJK_RADICALS_SUPPLEMENT
+                    || block == Character.UnicodeBlock.CJK_SYMBOLS_AND_PUNCTUATION;
+            int expected = chinese ? 30 : symbols.indexOf(c) >= 0 ? 7 : 5;
+            assertEquals(expected, TokenEstimator.estimateTokens(String.valueOf(c).repeat(20)));
+        }
+    }
+
+    @Test
+    void safeTruncateRetainsWorstCaseBoundaryAndNegativeBudgetBehavior() {
+        String text = "中文";
+        assertSame(text, TokenEstimator.safeTruncate(text, 3));
+        assertEquals("中", TokenEstimator.safeTruncate(text, 2));
+        assertEquals("", TokenEstimator.safeTruncate(text, -1));
+    }
+
     @Nested
     @DisplayName("estimateTokens 方法测试")
     class EstimateTokensTests {

@@ -87,31 +87,11 @@ function onPhotoChange(event) {
   margin-bottom: 12px;
 }
 
-.section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 12px 16px;
-  background: var(--bg-card-hover);
-  cursor: pointer;
-  user-select: none;
-}
+</style>
 
-.section-label {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text-title);
-}
+<style scoped src="./sectionPanel.css"></style>
 
-.expand-icon {
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.section-content {
-  padding: 16px;
-  background: var(--bg-card);
-}
+<style scoped>
 
 .photo-upload-row {
   display: flex;

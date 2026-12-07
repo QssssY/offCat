@@ -1,5 +1,7 @@
 package com.airesume.server.service.impl;
 
+import static com.airesume.server.util.TextNormalizeUtil.trimToNull;
+
 import com.airesume.server.common.constants.TtsProviderConstants;
 import com.airesume.server.common.constants.UserAiConstants;
 import com.airesume.server.common.exception.BusinessException;
@@ -204,12 +206,12 @@ public class UserAiConfigServiceImpl extends ServiceImpl<UserAiConfigMapper, Use
                 .configType(config.getConfigType())
                 .providerName(config.getProviderName())
                 .baseUrl(config.getBaseUrl())
-                .apiKey(maskApiKey(aiCredentialCrypto.decrypt(config.getApiKey())))
+                .apiKey(AiCredentialCrypto.maskApiKey(aiCredentialCrypto.decrypt(config.getApiKey())))
                 .model(config.getModel())
                 .enabled(Integer.valueOf(1).equals(config.getIsEnabled()))
                 .supportsMultimodal(Integer.valueOf(1).equals(config.getSupportsMultimodal()))
                 .ttsBaseUrl(allowTts ? config.getTtsBaseUrl() : null)
-                .ttsApiKey(allowTts ? maskApiKey(decryptNullable(config.getTtsApiKey())) : null)
+                .ttsApiKey(allowTts ? AiCredentialCrypto.maskApiKey(decryptNullable(config.getTtsApiKey())) : null)
                 .ttsModel(allowTts ? config.getTtsModel() : null)
                 .ttsVoiceId(allowTts ? config.getTtsVoiceId() : null)
                 .ttsEndpointPath(allowTts ? config.getTtsEndpointPath() : null)
@@ -332,28 +334,6 @@ public class UserAiConfigServiceImpl extends ServiceImpl<UserAiConfigMapper, Use
             throw new BusinessException(ResultCode.CUSTOM_AI_CONFIG_INVALID, message);
         }
         return normalized;
-    }
-
-    private String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
-    }
-
-    private String maskApiKey(String apiKey) {
-        String normalized = trimToNull(apiKey);
-        if (normalized == null) {
-            return null;
-        }
-        if (normalized.length() <= 4) {
-            return "****";
-        }
-        if (normalized.length() <= 8) {
-            return normalized.substring(0, 2) + "****";
-        }
-        return normalized.substring(0, 3) + "****" + normalized.substring(normalized.length() - 4);
     }
 
     private boolean isMaskedApiKey(String apiKey) {

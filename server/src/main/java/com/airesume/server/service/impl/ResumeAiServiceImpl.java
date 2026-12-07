@@ -1,5 +1,8 @@
 package com.airesume.server.service.impl;
 
+import static com.airesume.server.util.TextNormalizeUtil.trimToNull;
+
+import com.airesume.server.service.PromptTemplates;
 import com.airesume.server.common.constants.AiEngineConstants;
 import com.airesume.server.common.constants.ResumeDiagnosisConstants;
 import com.airesume.server.common.constants.UserAiConstants;
@@ -665,15 +668,7 @@ public class ResumeAiServiceImpl implements ResumeAiService {
      * 多模态识别只负责看图转文本，不返回诊断结论。
      */
     private String buildVisionExtractSystemPrompt() {
-        return """
-                你是简历图片文字提取助手。
-                任务：从简历页面图片中完整提取可读文本。
-                要求：
-                1. 只输出提取出的纯文本，不要解释，不要 JSON，不要 Markdown。
-                2. 保留原有段落顺序，尽量保留标题、时间、公司、项目、技能等结构。
-                3. 若存在中英文混排，按原文输出。
-                4. 如果图片中某些内容看不清，跳过无法确认的噪声，不要编造。
-                """;
+        return PromptTemplates.load("resume/vision-system");
     }
 
     /**
@@ -681,9 +676,9 @@ public class ResumeAiServiceImpl implements ResumeAiService {
      */
     private String buildVisionExtractUserPrompt(String pageHint) {
         if (pageHint == null || pageHint.isBlank()) {
-            return "请提取这张简历图片中的全部文字内容。";
+            return PromptTemplates.load("resume/vision-user");
         }
-        return pageHint + "，请提取该页中的全部文字内容。";
+        return PromptTemplates.load("resume/vision-page-user").formatted(pageHint);
     }
 
     /**
@@ -829,17 +824,7 @@ public class ResumeAiServiceImpl implements ResumeAiService {
     }
 
     private String getLeanDiagnosisSystemPrompt() {
-        return """
-                你是一位严格、直接的中文简历诊断顾问。
-                只返回合法 JSON，不要解释，不要 Markdown，不要代码块。
-                仅输出这些顶层字段：overallEvaluation、highlights、basicInfoEvaluation、skillEvaluation、workExperienceEvaluation、projectExperienceEvaluation、educationEvaluation、optimizationSuggestions。
-                不要输出 basicInfoDetails。
-                每个维度只保留 score、evaluation、strengths、weaknesses、suggestions 等核心字段。
-                strengths 最多 2 条，weaknesses 最多 2 条，suggestions 最多 2 条。
-                workExperienceEvaluation.experiences 和 projectExperienceEvaluation.projects 可以为空数组。
-                overallEvaluation.summary 控制在 90-180 字，每个 evaluation 控制在 30-70 字。
-                如果缺少信息，返回空字符串、null 或空数组，不要编造。
-                """;
+        return PromptTemplates.load("resume/diagnosis-retry-system");
     }
 
     private String resolvePrimaryDiagnosisSystemPrompt(String tag) {
@@ -848,128 +833,27 @@ public class ResumeAiServiceImpl implements ResumeAiService {
             log.info("[{}] 使用数据库中的简历诊断 Prompt, length: {}", tag, dbPrompt.length());
             return dbPrompt;
         }
-        return """
-                角色：跨行业资深职业顾问。任务：严格诊断简历问题。
-                原则：1)根据简历实际岗位方向评价，不预设技术岗标准 2)优点缺点都直说 3)项目必须有业务价值+量化成果 4)学历放宽但项目要硬。
-                评分标准：S(90+)顶尖 A(75-89)优秀 B(60-74)合格 C(40-59)偏弱 D(<40)问题严重。多数简历应在B-C区间，仅真正出色者得A以上。
-                权重：工作/实习经历30% 项目经历27% 核心技能23% 教育背景10% 个人定位5% 个人信息5%。
-                跨行业原则：按岗位方向评价核心能力，不默认技术标准。与岗位无关的字段不扣分。
-                规则：只返回JSON，无额外文本；JSON完整闭合；缺信息返回null/空数组；basicInfoDetails从原文提取真实值。
-                得分明细规则：每个维度（basicInfoEvaluation、skillEvaluation、workExperienceEvaluation、projectExperienceEvaluation、educationEvaluation、positioningEvaluation）必须包含strengths和weaknesses数组，strengths列出2-4条加分项（做得好的具体方面），weaknesses列出2-4条扣分项（需要改进的具体方面及扣分原因），每项一句话简洁具体，不得为空数组。
-                """;
+        return PromptTemplates.load("resume/diagnosis-system");
     }
 
     private String buildPrimaryDiagnosisUserPrompt(String resumeText) {
-        return """
-                请对以下简历进行诊断，暴露所有问题。严格按评分标准打分，不要偏高。
-
-                简历内容：
-                """ + resumeText
-                + """
-
-                        诊断重点：
-                        1.项目经历：有无量化成果？个人贡献是否明确？"负责XX开发"等空洞描述直接扣分。
-                        2.工作经历：有无业务成果数据？职业成长轨迹是否清晰？
-                        3.与岗位无关的字段（如非技术岗的hasGithub/hasBlog）直接填false，不扣分。
-                        4.简历结构：逻辑是否清晰，有无错别字/排版问题。
-                        5.每个维度的strengths列出该维度的加分项（做得好的地方），weaknesses列出扣分项（需要改进的地方），每项一句话，简洁具体。
-                        6.除overallEvaluation外，每个维度必须包含evaluation字段：一段80-150字的评价文本，结构为"先说明分数由来→列出主要加分项→列出主要扣分项→给出改进建议"，语气专业客观，不要泛泛而谈。
-                        7.highlights至少输出3条确定性的简历亮点，最多7条；亮点需有简历原文证据支撑，如量化成果、技术亮点、项目成就等；表达自信明确，不使用模糊措辞。
-                        8.个人定位维度（positioningEvaluation）评估职业定位清晰度、核心竞争力突出程度、职业叙事连贯性与差异化亮点等。
-                        9.每个维度的suggestions至少输出3条建议，最多7条；必须针对具体问题给出可执行的改进方向。
-                        10.optimizationSuggestions至少输出5条核心优化建议，最多8条；按优先级排列，优先写最关键的问题。
-
-                        summary要求：写一份300-400字的"评判官视角"总体评价，采用连贯的自然段落叙述，不使用模块编号或小标题。具体规则：
-                        1.内容维度：覆盖岗位匹配度（一句话定位竞争力层级）→经历深度（实习>项目>教育优先级，无实习则提升项目权重，均无则转向教育背景）→技能可信度（是否具体到工具/场景/效果）→核心改进方向（优先级明确的2-3条建议）。
-                        2.语气：客观正式，使用"该简历""候选人""呈现""缺乏"等表述，禁止"你""您的"；批评直指问题不贬损，建议用指令句式。
-                        3.篇幅：总字数300-400字，1-2个自然段；实习经历分析占40%以上（若存在）。
-                        岗位类型动态规则：技术岗侧重技术栈规范性；教师/文科侧重教学实习细节；市场/运营侧重活动数据；设计侧重作品集；职能岗侧重流程处理。引用简历原文作为证据，不要泛泛而谈。
-
-                        返回JSON格式(不要额外文本)：
-                        {"overallEvaluation":{"totalScore":0-100,"level":"S/A/B/C/D","summary":"按上方summary要求填写","strengths":["整体优势1","整体优势2"],"weaknesses":["整体不足1","整体不足2"]},
-                        "highlights":["亮点1","亮点2","亮点3"],
-                        "basicInfoEvaluation":{"score":0-100,"hasName":true/false,"hasPhone":true/false,"hasEmail":true/false,"hasGithub":true/false,"hasBlog":true/false,"evaluation":"80-150字评价文本","strengths":["加分项"],"weaknesses":["扣分项"],"suggestions":["建议1","建议2","建议3"]},
-                        "basicInfoDetails":{"name":"","email":"","phone":"","location":"","currentCompany":"","github":"","blog":""},
-                        "skillEvaluation":{"score":0-100,"skillList":[""],"evaluation":"80-150字评价文本","strengths":[""],"weaknesses":[""],"suggestions":[""]},
-                        "workExperienceEvaluation":{"score":0-100,"totalYears":0,"companyCount":0,"hasQuantifiableResults":true/false,"experiences":[{"company":"","position":"","duration":"","highlights":[""]}],"evaluation":"80-150字评价文本","strengths":["加分项"],"weaknesses":["扣分项"],"suggestions":[""]},
-                        "projectExperienceEvaluation":{"score":0-100,"projectCount":0,"hasTechStack":true/false,"hasResponsibilities":true/false,"projects":[{"name":"","role":"","techStack":"","highlights":[""]}],"evaluation":"80-150字评价文本","strengths":["加分项"],"weaknesses":["扣分项"],"suggestions":[""]},
-                        "educationEvaluation":{"score":0-100,"degree":"","school":"","major":"","hasRelevantMajor":true/false,"evaluation":"80-150字评价文本","strengths":["加分项"],"weaknesses":["扣分项"],"suggestions":[""]},
-                        "positioningEvaluation":{"score":0-100,"evaluation":"80-150字评价文本","strengths":["加分项"],"weaknesses":["扣分项"],"suggestions":["建议1"]},
-                        "optimizationSuggestions":["建议1","建议2","建议3","建议4","建议5"]}
-                        """;
+        return PromptTemplates.load("resume/diagnosis-user").replace("{resumeText}", resumeText);
     }
 
     private String buildLeanDiagnosisUserPrompt(String resumeText) {
-        return """
-                请诊断以下简历，返回精简 JSON，优先指出最关键的问题和最有价值的建议。
-
-                简历内容：
-                """ + resumeText
-                + """
-
-                        返回格式：
-                        {
-                          "overallEvaluation":{"totalScore":0,"level":"B","summary":"","strengths":[],"weaknesses":[]},
-                          "highlights":[],
-                          "basicInfoEvaluation":{"score":0,"hasName":false,"hasPhone":false,"hasEmail":false,"hasGithub":false,"hasBlog":false,"evaluation":"","strengths":[],"weaknesses":[],"suggestions":[]},
-                          "skillEvaluation":{"score":0,"skillList":[],"evaluation":"","strengths":[],"weaknesses":[],"suggestions":[]},
-                          "workExperienceEvaluation":{"score":0,"totalYears":0,"companyCount":0,"hasQuantifiableResults":false,"experiences":[],"evaluation":"","strengths":[],"weaknesses":[],"suggestions":[]},
-                          "projectExperienceEvaluation":{"score":0,"projectCount":0,"hasTechStack":false,"hasResponsibilities":false,"projects":[],"evaluation":"","strengths":[],"weaknesses":[],"suggestions":[]},
-                          "educationEvaluation":{"score":0,"degree":"","school":"","major":"","hasRelevantMajor":false,"evaluation":"","strengths":[],"weaknesses":[],"suggestions":[]},
-                          "positioningEvaluation":{"score":0,"evaluation":"","strengths":[],"weaknesses":[],"suggestions":[]},
-                          "optimizationSuggestions":[]
-                        }
-                        """;
+        return PromptTemplates.load("resume/diagnosis-retry-user").replace("{resumeText}", resumeText);
     }
 
     private String buildJobMatchSystemPrompt() {
-        return """
-                你是一位资深HR和招聘专家，精通各行业岗位要求分析和人才评估。
-                请分析候选人简历与目标岗位JD的匹配程度，返回严格的JSON格式结果。
-
-                【返回格式】
-                {
-                  "matchScore": 85,
-                  "matchedKeywords": ["已匹配的能力点1", "已匹配的能力点2"],
-                  "missingKeywords": ["缺失的能力点1", "缺失的能力点2"],
-                  "suggestions": ["具体可执行的优化建议1", "具体可执行的优化建议2", "具体可执行的优化建议3"],
-                  "analysisSummary": "一段话总结匹配情况"
-                }
-
-                【评分标准】
-                matchScore 基于语义理解综合评分（0-100），不是简单的关键词计数：
-                - 90-100：高度匹配，简历完全覆盖JD核心要求，经验深度足够
-                - 75-89：较好匹配，覆盖大部分核心要求，部分能力有提升空间
-                - 60-74：基本匹配，覆盖部分核心要求，存在明显能力缺口
-                - 45-59：匹配度偏低，仅覆盖少量核心要求
-                - 0-44：匹配度低，简历与岗位要求差距较大
-
-                评分需综合考虑：技能匹配度、经验深度、行业相关性、项目复杂度、软技能匹配
-
-                【分析要求】
-                1. matchedKeywords：提取简历中真正体现的与岗位匹配的能力点，不是简单匹配字面关键词
-                2. missingKeywords：识别JD核心要求中简历未覆盖或体现不足的能力项
-                3. suggestions：针对具体缺失给出可操作的优化建议，每条建议需具体、可执行，避免泛泛而谈
-                4. analysisSummary：简洁总结匹配情况，包含核心优势和主要差距，2-3句话
-
-                【注意事项】
-                - 只返回JSON，不要返回其他内容
-                - matchedKeywords 和 missingKeywords 各不超过10项
-                - suggestions 至少3条，不超过6条
-                - 不要编造简历中没有的信息
-                """;
+        return PromptTemplates.load("resume/job-match-system");
     }
 
     private String buildJobMatchUserPrompt(String resumeText, String jdText) {
-        StringBuilder builder = new StringBuilder();
-        builder.append("【候选人简历】\n").append(resumeText).append("\n\n");
-        builder.append("【目标岗位 JD】\n").append(jdText).append("\n\n");
-        builder.append("请分析该简历与岗位JD的匹配程度，返回JSON格式结果。");
-        return builder.toString();
+        return PromptTemplates.load("resume/job-match-user").formatted(resumeText, jdText);
     }
 
     private String getEnvKeyName(String providerType) {
-        String normalizedProvider = normalizeConfigValue(providerType);
+        String normalizedProvider = trimToNull(providerType);
         if (normalizedProvider == null) {
             normalizedProvider = "doubao";
         }
@@ -1002,10 +886,6 @@ public class ResumeAiServiceImpl implements ResumeAiService {
             case "ernie" -> "/chat/completions";
             default -> "/chat/completions";
         };
-    }
-
-    private RuntimeAiConfig resolveRuntimeConfig() {
-        return resolveRuntimeConfig(null, false, false);
     }
 
     /**
@@ -1050,12 +930,12 @@ public class ResumeAiServiceImpl implements ResumeAiService {
         if (userRuntimeConfig != null) {
             return userRuntimeConfig;
         }
-        String fallbackProvider = normalizeConfigValue(provider);
+        String fallbackProvider = trimToNull(provider);
         if (fallbackProvider == null) {
             fallbackProvider = "doubao";
         }
         fallbackProvider = fallbackProvider.toLowerCase(Locale.ROOT);
-        String fallbackModel = normalizeConfigValue(model);
+        String fallbackModel = trimToNull(model);
         String fallbackBaseUrl = resolveBaseUrl(fallbackProvider, configuredBaseUrl);
         String fallbackApiKey = resolveApiKey(fallbackProvider);
         String runtimeProvider = fallbackProvider;
@@ -1072,17 +952,17 @@ public class ResumeAiServiceImpl implements ResumeAiService {
             log.warn("读取简历业务激活 AI 配置失败，回退本地配置: {}", e.getMessage());
         }
         if (activeConfig != null) {
-            String dbProvider = normalizeConfigValue(activeConfig.getProviderType());
+            String dbProvider = trimToNull(activeConfig.getProviderType());
             if (dbProvider != null) {
                 runtimeProvider = dbProvider.toLowerCase(Locale.ROOT);
             }
-            String dbModel = normalizeConfigValue(activeConfig.getModelName());
+            String dbModel = trimToNull(activeConfig.getModelName());
             if (dbModel != null) {
                 runtimeModel = dbModel;
             }
-            String dbBaseUrl = normalizeConfigValue(activeConfig.getBaseUrl());
+            String dbBaseUrl = trimToNull(activeConfig.getBaseUrl());
             runtimeBaseUrl = resolveBaseUrl(runtimeProvider, dbBaseUrl != null ? dbBaseUrl : configuredBaseUrl);
-            String dbApiKey = normalizeConfigValue(aiCredentialCrypto.decrypt(activeConfig.getApiKey()));
+            String dbApiKey = trimToNull(aiCredentialCrypto.decrypt(activeConfig.getApiKey()));
             if (dbApiKey != null) {
                 runtimeApiKey = dbApiKey;
             } else {
@@ -1090,7 +970,7 @@ public class ResumeAiServiceImpl implements ResumeAiService {
             }
             runtimeTimeoutMs = activeConfig.getTimeoutMs();
             // DB 思考模式优先，为空时沿用 YAML 注入值。
-            String dbThinkingMode = normalizeConfigValue(activeConfig.getThinkingMode());
+            String dbThinkingMode = trimToNull(activeConfig.getThinkingMode());
             if (dbThinkingMode != null) {
                 runtimeThinkingMode = dbThinkingMode;
             }
@@ -1144,9 +1024,9 @@ public class ResumeAiServiceImpl implements ResumeAiService {
                 null,
                 "none",
                 userConfig.isSupportsMultimodal(),
-                normalizeConfigValue(userConfig.getConfigType()) == null
+                trimToNull(userConfig.getConfigType()) == null
                         ? UserAiConstants.CONFIG_TYPE_RESUME
-                        : normalizeConfigValue(userConfig.getConfigType()));
+                        : trimToNull(userConfig.getConfigType()));
     }
 
     private String getEndpointByProvider(String providerType) {
@@ -1154,124 +1034,6 @@ public class ResumeAiServiceImpl implements ResumeAiService {
             case "ernie" -> "/chat/completions";
             default -> "/chat/completions";
         };
-    }
-
-    private String normalizeConfigValue(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
-    }
-
-    private String resolveSystemPrompt(String tag) {
-        String dbPrompt = sysPromptService.getActivePromptContent(ResumeDiagnosisConstants.SCENARIO_TYPE_RESUME);
-        if (dbPrompt != null && !dbPrompt.isBlank()) {
-            log.info("[{}] 使用数据库中的简历诊断Prompt, length: {}", tag, dbPrompt.length());
-            return dbPrompt;
-        }
-        log.warn("[{}] 数据库中未找到启用的简历诊断Prompt，使用内置默认Prompt", tag);
-        return getCompactDefaultSystemPrompt();
-    }
-
-    /**
-     * 诊断任务默认走紧凑版 Prompt，保留现有结果结构，但收紧篇幅要求，减少无效生成耗时。
-     */
-    private String getCompactDefaultSystemPrompt() {
-        return """
-                角色：跨行业资深职业顾问。任务：严格诊断简历问题。
-                原则：1)根据简历实际岗位方向评价，不预设技术岗标准 2)优点缺点都直说 3)项目必须有业务价值和量化成果 4)学历可以放宽，但经历必须真实可信。
-                评分标准：S(90+)顶尖 A(75-89)优秀 B(60-74)合格 C(40-59)偏弱 D(<40)问题严重。多数简历应落在B-C区间，仅真正出色者得A以上。
-                权重：工作/实习经历30% 项目经历27% 核心技能23% 教育背景10% 个人定位5% 个人信息5%。
-                规则：只返回JSON，不要额外文本；JSON必须完整闭合；缺信息返回null或空数组；basicInfoDetails必须从原文提取真实值。
-                输出约束：
-                1. 每个维度的 strengths 和 weaknesses 各输出1-3条，必须简洁具体，不得为空数组。
-                2. 除 overallEvaluation 外，每个维度的 evaluation 控制在50-90字。
-                3. overallEvaluation.summary 控制在180-260字，使用1个自然段。
-                4. optimizationSuggestions 输出5-8条，优先写最关键的问题。
-                """;
-    }
-
-    /**
-     * 紧凑版用户 Prompt 继续沿用原有 JSON 结构，只压缩说明性文本篇幅。
-     */
-    private String buildCompactDiagnosisUserPrompt(String resumeText) {
-        return """
-                请对以下简历进行诊断，暴露所有问题。严格按评分标准打分，不要偏高。
-
-                简历内容：
-                """ + resumeText
-                + """
-
-                        诊断重点：
-                        1. 项目经历：是否有量化成果，个人贡献是否明确。
-                        2. 工作经历：是否有业务结果数据，职业成长轨迹是否清晰。
-                        3. 与岗位无关的字段直接填 false，不扣分。
-                        4. 简历结构：逻辑、错别字、排版问题都要指出。
-                        5. 每个维度的 strengths 和 weaknesses 各输出1-3条，每条一句话。
-                        6. 除 overallEvaluation 外，每个维度必须包含 evaluation，长度50-90字，结构为"分数由来 + 主要优点 + 主要问题 + 改进建议"。
-                        7. highlights至少输出3条确定性的简历亮点，最多7条；亮点需有简历原文证据支撑，如量化成果、技术亮点、项目成就等；表达自信明确，不使用模糊措辞。
-                        8. 个人定位维度（positioningEvaluation）评估职业定位清晰度、核心竞争力突出程度、职业叙事连贯性与差异化亮点等。
-                        9. 每个维度的suggestions至少输出3条建议，最多7条；必须针对具体问题给出可执行的改进方向。
-                        10. optimizationSuggestions至少输出5条核心优化建议，最多8条；按优先级排列。
-
-                        summary要求：
-                        1. 写一段180-260字的总体评价，不使用编号或小标题。
-                        2. 内容覆盖岗位匹配度、经历深度、技能可信度、最关键改进方向。
-                        3. 语气客观正式，使用"该简历""候选人""呈现""缺乏"等表达。
-
-                        返回JSON格式(不要额外文本)：
-                        {"overallEvaluation":{"totalScore":0-100,"level":"S/A/B/C/D","summary":"180-260字总体评价","strengths":["整体优势1"],"weaknesses":["整体不足1"]},
-                        "highlights":["亮点1","亮点2","亮点3"],
-                        "basicInfoEvaluation":{"score":0-100,"hasName":true/false,"hasPhone":true/false,"hasEmail":true/false,"hasGithub":true/false,"hasBlog":true/false,"evaluation":"50-90字评价文本","strengths":["加分项"],"weaknesses":["扣分项"],"suggestions":["建议1","建议2","建议3"]},
-                        "basicInfoDetails":{"name":"","email":"","phone":"","location":"","currentCompany":"","github":"","blog":""},
-                        "skillEvaluation":{"score":0-100,"skillList":[""],"evaluation":"50-90字评价文本","strengths":["加分项"],"weaknesses":["扣分项"],"suggestions":["建议1","建议2","建议3"]},
-                        "workExperienceEvaluation":{"score":0-100,"totalYears":0,"companyCount":0,"hasQuantifiableResults":true/false,"experiences":[{"company":"","position":"","duration":"","highlights":[""]}],"evaluation":"50-90字评价文本","strengths":["加分项"],"weaknesses":["扣分项"],"suggestions":["建议1","建议2","建议3"]},
-                        "projectExperienceEvaluation":{"score":0-100,"projectCount":0,"hasTechStack":true/false,"hasResponsibilities":true/false,"projects":[{"name":"","role":"","techStack":"","highlights":[""]}],"evaluation":"50-90字评价文本","strengths":["加分项"],"weaknesses":["扣分项"],"suggestions":["建议1","建议2","建议3"]},
-                        "educationEvaluation":{"score":0-100,"degree":"","school":"","major":"","hasRelevantMajor":true/false,"evaluation":"50-90字评价文本","strengths":["加分项"],"weaknesses":["扣分项"],"suggestions":["建议1","建议2","建议3"]},
-                        "positioningEvaluation":{"score":0-100,"evaluation":"50-90字评价文本","strengths":["加分项"],"weaknesses":["扣分项"],"suggestions":["建议1","建议2","建议3"]},
-                        "optimizationSuggestions":["建议1","建议2","建议3","建议4","建议5"]}
-                        """;
-    }
-
-    private String buildUserPrompt(String resumeText) {
-        return """
-                请对以下简历进行诊断，暴露所有问题。严格按评分标准打分，不要偏高。
-
-                简历内容：
-                """ + resumeText
-                + """
-
-                        诊断重点：
-                        1.项目经历：有无量化成果？个人贡献是否明确？"负责XX开发"等空洞描述直接扣分。
-                        2.工作经历：有无业务成果数据？职业成长轨迹是否清晰？
-                        3.与岗位无关的字段（如非技术岗的hasGithub/hasBlog）直接填false，不扣分。
-                        4.简历结构：逻辑是否清晰，有无错别字/排版问题。
-                        5.每个维度的strengths列出该维度的加分项（做得好的地方），weaknesses列出扣分项（需要改进的地方），每项一句话，简洁具体。
-                        6.除overallEvaluation外，每个维度必须包含evaluation字段：一段80-150字的评价文本，结构为"先说明分数由来→列出主要加分项→列出主要扣分项→给出改进建议"，语气专业客观，不要泛泛而谈。
-                        7.highlights至少输出3条确定性的简历亮点，最多7条；亮点需有简历原文证据支撑，如量化成果、技术亮点、项目成就等；表达自信明确，不使用模糊措辞。
-                        8.个人定位维度（positioningEvaluation）评估职业定位清晰度、核心竞争力突出程度、职业叙事连贯性与差异化亮点等。
-                        9.每个维度的suggestions至少输出3条建议，最多7条；必须针对具体问题给出可执行的改进方向。
-                        10.optimizationSuggestions至少输出5条核心优化建议，最多8条；按优先级排列，优先写最关键的问题。
-
-                        summary要求：写一份300-400字的"评判官视角"总体评价，采用连贯的自然段落叙述，不使用模块编号或小标题。具体规则：
-                        1.内容维度：覆盖岗位匹配度（一句话定位竞争力层级）→经历深度（实习>项目>教育优先级，无实习则提升项目权重，均无则转向教育背景）→技能可信度（是否具体到工具/场景/效果）→核心改进方向（优先级明确的2-3条建议）。
-                        2.语气：客观正式，使用"该简历""候选人""呈现""缺乏"等表述，禁止"你""您的"；批评直指问题不贬损，建议用指令句式。
-                        3.篇幅：总字数300-400字，1-2个自然段；实习经历分析占40%以上（若存在）。
-                        岗位类型动态规则：技术岗侧重技术栈规范性；教师/文科侧重教学实习细节；市场/运营侧重活动数据；设计侧重作品集；职能岗侧重流程处理。引用简历原文作为证据，不要泛泛而谈。
-
-                        返回JSON格式(不要额外文本)：
-                        {"overallEvaluation":{"totalScore":0-100,"level":"S/A/B/C/D","summary":"按上方summary要求填写","strengths":["整体优势1","整体优势2"],"weaknesses":["整体不足1","整体不足2"]},
-                        "highlights":["亮点1","亮点2","亮点3"],
-                        "basicInfoEvaluation":{"score":0-100,"hasName":true/false,"hasPhone":true/false,"hasEmail":true/false,"hasGithub":true/false,"hasBlog":true/false,"evaluation":"80-150字评价文本","strengths":["加分项"],"weaknesses":["扣分项"],"suggestions":["建议1","建议2","建议3"]},
-                        "basicInfoDetails":{"name":"","email":"","phone":"","location":"","currentCompany":"","github":"","blog":""},
-                        "skillEvaluation":{"score":0-100,"skillList":[""],"evaluation":"80-150字评价文本","strengths":[""],"weaknesses":[""],"suggestions":[""]},
-                        "workExperienceEvaluation":{"score":0-100,"totalYears":0,"companyCount":0,"hasQuantifiableResults":true/false,"experiences":[{"company":"","position":"","duration":"","highlights":[""]}],"evaluation":"80-150字评价文本","strengths":["加分项"],"weaknesses":["扣分项"],"suggestions":[""]},
-                        "projectExperienceEvaluation":{"score":0-100,"projectCount":0,"hasTechStack":true/false,"hasResponsibilities":true/false,"projects":[{"name":"","role":"","techStack":"","highlights":[""]}],"evaluation":"80-150字评价文本","strengths":["加分项"],"weaknesses":["扣分项"],"suggestions":[""]},
-                        "educationEvaluation":{"score":0-100,"degree":"","school":"","major":"","hasRelevantMajor":true/false,"evaluation":"80-150字评价文本","strengths":["加分项"],"weaknesses":["扣分项"],"suggestions":[""]},
-                        "positioningEvaluation":{"score":0-100,"evaluation":"80-150字评价文本","strengths":["加分项"],"weaknesses":["扣分项"],"suggestions":["建议1","建议2","建议3"]},
-                        "optimizationSuggestions":["建议1","建议2","建议3","建议4","建议5"]}
-                        """;
     }
 
     @Override
@@ -1361,135 +1123,14 @@ public class ResumeAiServiceImpl implements ResumeAiService {
         }
     }
 
-    /**
-     * AI 润色提示词 V2：
-     * 强制 AI 输出统一章节和稳定头部格式，避免不同岗位简历使用大量近义标题导致前端渲染失稳。
-     */
-    private String buildResumePolishSystemPromptV2() {
-        return """
-                你是一名资深中文简历优化顾问，负责把原始简历整理为稳定、可解析、适合模板填充的纯文本简历正文。
-
-                严格要求：
-                1. 只允许基于原始简历事实润色，不得编造公司、岗位、项目、学历、证书、成绩、时间或量化结果。
-                2. polishedResumeText 只能包含一份完整简历正文，绝不能输出两份简历、摘要块、调试说明、字段解释、类型标注、时间戳、来源说明或 modificationNotes 内容。
-                3. 只能输出纯文本正文，不要 Markdown，不要代码块，不要 JSON 之外的额外说明。
-                4. 章节标题必须且只能使用以下标准标题，并且每个标题独占一行：
-                   个人信息
-                   教育背景
-                   实习经历
-                   工作经历
-                   项目经历
-                   专业技能
-                   校园经历
-                   荣誉证书
-                   个人评价
-                5. 不要输出“摘要”章节；如果原文有摘要信息，只能吸收进其他合适章节，不能单独输出摘要标题或顶部摘要块。
-                6. 同一章节只输出一次，不要重复章节，不要在正文后再次输出另一份结构化简历。
-                7. 教育、实习、工作、项目的标题行优先使用稳定分隔格式：
-                   学校 | 专业/状态 | 学历/年级 | 时间
-                   公司 | 岗位 | 时间
-                   项目 | 角色 | 时间
-                8. 荣誉证书一项一行；证书不要混入专业技能。
-                9. 个人评价只保留一个章节，内容精炼、真实、岗位相关。
-
-                返回格式：
-                {
-                  "polishedResumeText": "润色后的完整简历纯文本正文",
-                  "modificationNotes": [
-                    "说明改了什么，以及为什么这样改",
-                    "说明改了什么，以及为什么这样改",
-                    "说明改了什么，以及为什么这样改"
-                  ]
-                }
-                """;
-    }
-
     private String buildResumePolishSystemPrompt() {
-        return """
-                你是一名资深中文简历优化顾问，负责把原始简历整理为稳定、可解析、适合模板填充的纯文本简历正文。
-
-                严格要求：
-                1. 只允许基于原始简历事实润色，不得编造公司、岗位、项目、学历、证书、成绩、时间或量化结果。
-                2. polishedResumeText 只能包含一份完整简历正文，绝不能输出两份简历、摘要块、调试说明、字段解释、类型标注、时间戳、来源说明或 modificationNotes 内容。
-                3. 只能输出纯文本正文，不要 Markdown，不要代码块，不要 JSON 之外的额外说明。
-                4. 章节标题必须且只能使用以下标准标题，并且每个标题独占一行：
-                   个人信息
-                   教育背景
-                   实习经历
-                   工作经历
-                   项目经历
-                   专业技能
-                   校园经历
-                   荣誉证书
-                   个人评价
-                5. 不要输出“摘要”章节；如果原文有摘要信息，只能吸收进其他合适章节，不能单独输出摘要标题或顶部摘要块。
-                6. 同一章节只输出一次，不要重复章节，不要在正文后再次输出另一份结构化简历。
-                7. 教育、实习、工作、项目的标题行优先使用稳定分隔格式：
-                   学校 | 专业/状态 | 学历/年级 | 时间
-                   公司 | 岗位 | 时间
-                   项目 | 角色 | 时间
-                8. 荣誉证书一项一行；证书不要混入专业技能。
-                9. 个人评价只保留一个章节，内容精炼、真实、岗位相关。
-
-                返回格式：
-                {
-                  "polishedResumeText": "润色后的完整简历纯文本正文",
-                  "modificationNotes": [
-                    "说明改了什么，以及为什么这样改",
-                    "说明改了什么，以及为什么这样改",
-                    "说明改了什么，以及为什么这样改"
-                  ]
-                }
-                """;
-    }
-
-    /**
-     * 用户提示词 V2：
-     * 结合 JD 与最近一次匹配结果，要求 AI 主动完成章节归一和跨岗位内容拆分。
-     */
-    private String buildResumePolishUserPromptV2(String resumeText, String jdText,
-            ResumeJobMatchAnalyzeResponse latestJobMatchAnalysis) {
-        StringBuilder builder = new StringBuilder();
-        builder.append("请对以下简历进行润色优化，并严格输出一份可直接用于模板填充的纯文本简历正文。\n");
-        builder.append("【原始简历】\n").append(resumeText).append("\n\n");
-
-        if (jdText != null && !jdText.isBlank()) {
-            builder.append("【目标岗位 JD】\n").append(jdText).append("\n\n");
-        }
-
-        if (latestJobMatchAnalysis != null) {
-            builder.append("【最近一次岗位匹配分析】\n");
-            builder.append("匹配度评分：").append(latestJobMatchAnalysis.getMatchScore()).append("\n");
-            builder.append("已匹配关键词：").append(latestJobMatchAnalysis.getMatchedKeywords()).append("\n");
-            List<String> filteredMissing = latestJobMatchAnalysis.getMissingKeywords() == null
-                    ? List.of()
-                    : latestJobMatchAnalysis.getMissingKeywords().stream()
-                            .filter(kw -> kw != null && !kw.isBlank() && !kw.equalsIgnoreCase("JD"))
-                            .toList();
-            builder.append("缺失关键词：").append(filteredMissing).append("\n");
-            builder.append("优化建议：").append(latestJobMatchAnalysis.getSuggestions()).append("\n\n");
-        }
-
-        builder.append("""
-                请输出更适合求职投递的版本，并满足以下要求：
-                1. polishedResumeText 只能输出一份完整正文，不要重复简历，不要在正文后再输出另一份结构化版本。
-                2. 章节标题必须独占一行，且只能使用：个人信息、教育背景、实习经历、工作经历、项目经历、专业技能、校园经历、荣誉证书、个人评价。
-                3. 不要输出“摘要”标题，不要把摘要放在顶部，不要输出 modificationNotes 到正文。
-                4. 教育/实习/工作/项目标题行优先使用带竖线的稳定格式：
-                   学校 | 专业/状态 | 学历/年级 | 时间
-                   公司 | 岗位 | 时间
-                   项目 | 角色 | 时间
-                5. 荣誉证书一项一行，证书不要混入专业技能。
-                6. 尽量用“能力/动作/结果”方式重写经历描述；如果提供了 JD，请体现更强的岗位针对性。
-                7. modificationNotes 至少输出 3 条，必须能让用户理解改动原因。
-                """);
-        return builder.toString();
+        return PromptTemplates.load("resume/polish-system");
     }
 
     private String buildResumePolishUserPrompt(String resumeText, String jdText,
             ResumeJobMatchAnalyzeResponse latestJobMatchAnalysis) {
         StringBuilder builder = new StringBuilder();
-        builder.append("请对以下简历进行润色优化，并严格输出一份可直接用于模板填充的纯文本简历正文。\n");
+        builder.append(PromptTemplates.load("resume/polish-user-intro"));
         builder.append("【原始简历】\n").append(resumeText).append("\n\n");
 
         if (jdText != null && !jdText.isBlank()) {
@@ -1509,19 +1150,7 @@ public class ResumeAiServiceImpl implements ResumeAiService {
             builder.append("优化建议：").append(latestJobMatchAnalysis.getSuggestions()).append("\n\n");
         }
 
-        builder.append("""
-                请输出更适合求职投递的版本，并满足以下要求：
-                1. polishedResumeText 只能输出一份完整正文，不要重复简历，不要在正文后再输出另一份结构化版本。
-                2. 章节标题必须独占一行，且只能使用：个人信息、教育背景、实习经历、工作经历、项目经历、专业技能、校园经历、荣誉证书、个人评价。
-                3. 不要输出“摘要”标题，不要把摘要放在顶部，不要输出 modificationNotes 到正文。
-                4. 教育/实习/工作/项目标题行优先使用带竖线的稳定格式：
-                   学校 | 专业/状态 | 学历/年级 | 时间
-                   公司 | 岗位 | 时间
-                   项目 | 角色 | 时间
-                5. 荣誉证书一项一行，证书不要混入专业技能。
-                6. 尽量用“能力/动作/结果”方式重写经历描述；如果提供了 JD，请体现更强的岗位针对性。
-                7. modificationNotes 至少输出 3 条，必须能让用户理解改动原因。
-                """);
+        builder.append(PromptTemplates.load("resume/polish-user-requirements"));
         return builder.toString();
     }
 
@@ -1574,15 +1203,6 @@ public class ResumeAiServiceImpl implements ResumeAiService {
         normalized.setPolishedResumeText(sanitizePolishedResumeText(result.getPolishedResumeText()));
         normalized.setModificationNotes(normalizeModificationNotes(result.getModificationNotes(), normalized.getPolishedResumeText()));
         return normalized;
-    }
-
-    private String readPrimaryPolishText(JsonNode rootNode) {
-        String polishedText = readTextNode(rootNode, "polishedResumeText");
-        if (!polishedText.isBlank()) {
-            return polishedText;
-        }
-        return firstNonBlankField(rootNode,
-                "resumeText", "optimizedResumeText", "optimizedResume", "resume", "content", "text", "result");
     }
 
     private List<String> readPrimaryModificationNotes(JsonNode rootNode) {
@@ -1706,17 +1326,6 @@ public class ResumeAiServiceImpl implements ResumeAiService {
         sanitized = normalizeInlineSectionTitles(sanitized);
         sanitized = keepFirstResumeBody(sanitized);
         sanitized = stripTrailingPolishMetadata(sanitized);
-        sanitized = sanitized.replaceAll("\n{3,}", "\n\n");
-        return sanitized.trim();
-    }
-
-    private String sanitizeAndNormalizePolishedResumeText(String text) {
-        String sanitized = sanitizePolishedResumeText(text);
-        if (sanitized.isBlank()) {
-            return sanitized;
-        }
-        sanitized = sanitized.replaceAll("(?m)^[-*•]\\s+(?=个人信息|教育背景|实习经历|工作经历|项目经历|专业技能|校园经历|荣誉证书|个人评价)", "");
-        sanitized = normalizePolishedResumeLayout(sanitized);
         sanitized = sanitized.replaceAll("\n{3,}", "\n\n");
         return sanitized.trim();
     }
@@ -1868,53 +1477,6 @@ public class ResumeAiServiceImpl implements ResumeAiService {
         return !normalizeSectionTitle(line).isBlank();
     }
 
-    private String normalizePolishedResumeLayout(String text) {
-        List<String> normalizedLines = new ArrayList<>();
-        String currentSection = "";
-
-        for (String rawLine : text.split("\n")) {
-            String line = rawLine == null ? "" : rawLine.trim();
-            if (line.isEmpty()) {
-                if (!normalizedLines.isEmpty() && !normalizedLines.get(normalizedLines.size() - 1).isEmpty()) {
-                    normalizedLines.add("");
-                }
-                continue;
-            }
-
-            String sectionTitle = normalizeSectionTitle(line);
-            if (!sectionTitle.isBlank()) {
-                if (!normalizedLines.isEmpty() && !normalizedLines.get(normalizedLines.size() - 1).isEmpty()) {
-                    normalizedLines.add("");
-                }
-                normalizedLines.add(sectionTitle);
-                currentSection = sectionTitle;
-                continue;
-            }
-
-            if (isSkillsOrHonorSection(currentSection) && line.contains("|")) {
-                for (String item : line.split("\\|")) {
-                    String normalizedItem = normalizeBulletItem(item);
-                    if (!normalizedItem.isBlank()) {
-                        normalizedLines.add("- " + normalizedItem);
-                    }
-                }
-                continue;
-            }
-
-            if (shouldMoveLeadingDate(currentSection, line)) {
-                line = moveLeadingDateToTail(line);
-            }
-
-            normalizedLines.add(line);
-        }
-
-        while (!normalizedLines.isEmpty() && normalizedLines.get(normalizedLines.size() - 1).isEmpty()) {
-            normalizedLines.remove(normalizedLines.size() - 1);
-        }
-
-        return String.join("\n", normalizedLines);
-    }
-
     private String normalizeSectionTitle(String line) {
         String normalized = line.replaceAll("^[\\[【(（]+", "")
                 .replaceAll("[\\]】)）:：\\s]+$", "")
@@ -1952,50 +1514,6 @@ public class ResumeAiServiceImpl implements ResumeAiService {
             return "个人评价";
         }
         return "";
-    }
-
-    private boolean isSkillsOrHonorSection(String sectionTitle) {
-        return "专业技能".equals(sectionTitle) || "荣誉证书".equals(sectionTitle);
-    }
-
-    private boolean shouldMoveLeadingDate(String sectionTitle, String line) {
-        if (!"教育背景".equals(sectionTitle)
-                && !"实习经历".equals(sectionTitle)
-                && !"工作经历".equals(sectionTitle)
-                && !"项目经历".equals(sectionTitle)
-                && !"校园经历".equals(sectionTitle)) {
-            return false;
-        }
-        if (line.contains("|") || line.startsWith("- ") || line.startsWith("* ") || line.startsWith("•")) {
-            return false;
-        }
-        return line.matches("^(\\d{2,4}[./-]\\d{1,2}(?:\\s*[-~至]\\s*\\d{2,4}[./-]\\d{1,2})?)\\s+.+$");
-    }
-
-    private String moveLeadingDateToTail(String line) {
-        Matcher matcher = Pattern
-                .compile("^(\\d{2,4}[./-]\\d{1,2}(?:\\s*[-~至]\\s*\\d{2,4}[./-]\\d{1,2})?)\\s+(.+)$")
-                .matcher(line);
-        if (!matcher.matches()) {
-            return line;
-        }
-
-        String date = matcher.group(1).replaceAll("\\s+", "");
-        String rest = matcher.group(2).trim().replaceAll("\\s{2,}", " ");
-        String[] parts = rest.split("\\s+");
-        if (parts.length >= 2) {
-            String main = parts[0];
-            String sub = rest.substring(main.length()).trim();
-            return main + " | " + sub + " | " + date;
-        }
-        return rest + " | " + date;
-    }
-
-    private String normalizeBulletItem(String item) {
-        return item == null ? "" : item.trim()
-                .replaceFirst("^[-*•\\s]+", "")
-                .replaceAll("\\s{2,}", " ")
-                .trim();
     }
 
     private List<String> normalizeModificationNotes(List<String> notes, String polishedResumeText) {

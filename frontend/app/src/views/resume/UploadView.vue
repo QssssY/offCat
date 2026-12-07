@@ -14,6 +14,7 @@
           :show-file-list="false"
           :on-change="handleFileChange"
           :accept="acceptedFormats"
+          :disabled="submitting"
         >
           <div v-if="!selectedFile" class="upload-placeholder">
             <div class="upload-icon">
@@ -34,7 +35,7 @@
                 <div class="file-size">{{ formatFileSize(selectedFile.size) }}</div>
               </div>
             </div>
-            <el-button link type="danger" @click.stop="clearFile">更换文件</el-button>
+            <el-button link :disabled="submitting">更换文件</el-button>
           </div>
         </el-upload>
 
@@ -60,7 +61,7 @@
           <el-button
             type="primary"
             size="large"
-            :disabled="!selectedFile || fileError || submitting"
+            :disabled="!selectedFile || submitting"
             :loading="submitting"
             :class="{ 'btn-loading': submitting }"
             @click="handleSubmit"
@@ -168,12 +169,9 @@ const handleFileChange = (file) => {
   if (validateFile(rawFile)) {
     selectedFile.value = rawFile
     submitError.value = ''
+  } else if (rawFile && selectedFile.value) {
+    fileError.value = `${rawFile.name} 未选用（${fileError.value}），仍选用 ${selectedFile.value.name}`
   }
-}
-
-const clearFile = () => {
-  selectedFile.value = null
-  fileError.value = ''
 }
 
 const goToLogin = () => {
@@ -202,7 +200,7 @@ const handleSubmit = async () => {
     return
   }
 
-  if (!selectedFile.value || fileError.value) {
+  if (!selectedFile.value || submitting.value) {
     return
   }
 

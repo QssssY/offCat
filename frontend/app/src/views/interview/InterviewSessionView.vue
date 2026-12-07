@@ -34,7 +34,7 @@
           <span class="end-btn-text">结束面试</span>
         </el-button>
         <el-button
-          v-else-if="isEnded"
+          v-else-if="isEnded && reportCountdown === null && !closingSpeechPending"
           type="primary"
           size="small"
           class="report-btn"
@@ -87,19 +87,23 @@
 
             <template v-else-if="groupedChatLogs.length > 0">
               <!-- 原有聊天记录代码 -->
-              <template v-for="(item, itemIndex) in groupedChatLogs" :key="item.id || item.tempId || item.date">
-                <!-- 原有代码保持不变 -->
-                <div v-if="item.type === 'date-separator'" class="date-separator">
+              <div
+                v-for="(item, itemIndex) in groupedChatLogs"
+                :key="chatItemKey(item)"
+                :class="item.type === 'date-separator' ? 'date-separator' :
+                  ['message-row', 'message-entrance', item.messageRole === 'assistant' ? 'assistant-row' : 'user-row']"
+                :style="item.type === 'date-separator' ? undefined : { '--message-index': itemIndex }"
+                v-memo="[item, itemIndex, item.messageRole, item.status, item.content, item.displayContent,
+                    item.createTime, feedbackMode, item === retryableReply, item === retryableReply && replyLocked,
+                    item.type === 'date-separator' && formatDateSeparator(item.date)]"
+              >
+                <template v-if="item.type === 'date-separator'">
                   <span class="date-separator-line"></span>
                   <span class="date-separator-text">{{ formatDateSeparator(item.date) }}</span>
                   <span class="date-separator-line"></span>
-                </div>
+                </template>
 
-                <div
-                  v-else-if="item.messageRole === 'assistant'"
-                  class="message-row message-entrance assistant-row"
-                  :style="{ '--message-index': itemIndex }"
-                >
+                <template v-else-if="item.messageRole === 'assistant'">
                   <div class="message-avatar assistant-avatar">
                     <OptimizedImage :sources="assistantAvatar" alt="AI面试官" @error="handleImageError" />
                   </div>
@@ -128,7 +132,10 @@
                           <span class="thinking-motion-unit thinking-dot" style="--thinking-unit-index: 13"></span>
                         </span>
                       </span>
-                      <span v-else-if="item.status === 'error'" class="error-text">回复失败，请重试</span>
+                      <span v-else-if="item.status === 'error'" class="error-text">
+                        回复失败
+                        <el-button v-if="item === retryableReply" link type="primary" :disabled="replyLocked" @click="retryTurn">重试本轮</el-button>
+                      </span>
                       <span v-else-if="item.status === 'streaming'" class="streaming-text">
                         {{ getAssistantDisplay(item).mainContent }}<span class="typing-cursor">|</span>
                       </span>
@@ -146,13 +153,9 @@
                       <span class="time-tag">{{ formatTime(item.createTime) }}</span>
                     </div>
                   </div>
-                </div>
+                </template>
 
-                <div
-                  v-else
-                  class="message-row message-entrance user-row"
-                  :style="{ '--message-index': itemIndex }"
-                >
+                <template v-else>
                   <div class="message-avatar user-avatar">
                     <OptimizedImage :sources="userAvatar" alt="用户" @error="handleImageError" />
                   </div>
@@ -163,8 +166,8 @@
                       <span class="time-tag">{{ formatTime(item.createTime) }}</span>
                     </div>
                   </div>
-                </div>
-              </template>
+                </template>
+              </div>
             </template>
 
             <div v-else class="empty-chat">
@@ -394,7 +397,12 @@
 
     <div v-if="isEnded" class="ended-notice">
       <FeatureIcon name="success" size="sm" />
-      <span>面试已结束，你可以查看报告或返回历史记录。</span>
+      <template v-if="closingSpeechPending || reportCountdown !== null">
+        <span v-if="closingSpeechPending" role="status">面试已结束，正在播报结束语。</span>
+        <span v-else role="status">面试已结束，<strong>{{ reportCountdown }}</strong> 秒后进入报告生成页。</span>
+        <el-button type="primary" size="small" @click="viewReport">立即进入报告</el-button>
+      </template>
+      <span v-else>面试已结束，你可以查看报告或返回历史记录。</span>
     </div>
 
     <el-dialog v-model="showEndDialog" title="结束面试" width="400px">
@@ -410,6 +418,7 @@
 </template>
 
 <script setup>
+import { parseInterviewFeedback } from '@/utils/interviewFeedback'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -470,6 +479,12 @@ const inputMessage = ref("");
 const sending = ref(false);
 const ending = ref(false);
 const showEndDialog = ref(false);
+const reportCountdown = ref(null);
+const closingSpeechPending = ref(false);
+let closingSpeechTimeout = null;
+const retryableReply = ref(null);
+let reportCountdownTimer = null;
+let disposed = false;
 const customAiFallback = ref({
   visible: false,
   content: "",
@@ -545,12 +560,6 @@ const voiceCallDescription = computed(() => {
   if (replyLocked.value || voiceCall.isAiSpeaking.value) return "AI 正在生成回复，期间会暂停收音。";
   if (!settingsPreferences.voiceAutoSubmitDelayMs) return "当前已关闭静音自动提交，请使用停止收听并发送。";
   return `说完后静音 ${settingsPreferences.voiceAutoSubmitDelayMs / 1000} 秒会自动发送本轮回答。`;
-});
-const voiceFallbackMessage = computed(() => {
-  if (voiceCall.isTextFallbackMode.value) return voiceCall.speechFallbackReason.value || voiceCall.error.value || voiceCallDescription.value;
-  if (!voiceSttSupported.value) return "当前浏览器不支持语音识别，可继续使用文本输入完成本轮回答。";
-  if (!textToSpeech.isSupported.value) return "当前浏览器不支持语音播报，可继续使用文本输入完成本轮回答。";
-  return voiceCallDescription.value;
 });
 
 let openingPollingTimer = null;
@@ -846,45 +855,6 @@ const jobTargetSummary = computed(() => {
 
 const chatLogs = computed(() => sessionData.value?.chatLogs || []);
 
-const stripFollowUpPrefix = (content = "") => {
-  return String(content || "").trim().replace(/^(追问|问题)[:：]\s*/u, "");
-};
-
-const trimPartialFeedbackStart = (content = "") => {
-  const text = String(content || "");
-  const fullStartIndex = text.search(/<FEEDBACK>/i);
-  if (fullStartIndex !== -1) {
-    return text.slice(0, fullStartIndex);
-  }
-
-  const upperText = text.toUpperCase();
-  const feedbackTag = "<FEEDBACK>";
-  const searchStart = Math.max(0, text.length - feedbackTag.length + 1);
-  for (let index = searchStart; index < text.length; index += 1) {
-    const tail = upperText.slice(index);
-    if (feedbackTag.startsWith(tail)) {
-      return text.slice(0, index);
-    }
-  }
-
-  return text;
-};
-
-const parseAssistantFeedback = (content = "") => {
-  const text = String(content || "");
-  const match = text.match(/<FEEDBACK>\s*([\s\S]*?)\s*<\/FEEDBACK>/i);
-  if (!match) {
-    return {
-      mainContent: stripFollowUpPrefix(trimPartialFeedbackStart(text)),
-      feedbackContent: "",
-    };
-  }
-  return {
-    mainContent: stripFollowUpPrefix(text.replace(match[0], "")),
-    feedbackContent: match[1].replace(/^本题反馈[:：]\s*/u, "").trim(),
-  };
-};
-
 const getAssistantSpeechDelta = (previousRawContent = "", nextRawContent = "") => {
   const stripFeedbackForSpeech = (rawContent) => String(rawContent || "")
     .replace(/<FEEDBACK>[\s\S]*?<\/FEEDBACK>/gi, "")
@@ -909,7 +879,7 @@ const getAssistantDisplay = (item) => {
       feedbackContent: "",
     };
   }
-  return parseAssistantFeedback(source);
+  return parseInterviewFeedback(source, { hideIncompleteTag: true });
 };
 
 const getOpeningSpeechContent = () => {
@@ -961,6 +931,8 @@ const speakOpeningMessageOnce = () => {
   });
 };
 
+const chatItemKey = (item) => item.id || item.tempId || item.date;
+
 const groupedChatLogs = computed(() => {
   const logs = chatLogs.value;
   if (!logs.length) return [];
@@ -995,30 +967,31 @@ const normalizeChatLogs = (logs) => {
 
 const messageRoleEquals = (item, role) => String(item?.messageRole || "").toLowerCase() === role;
 
-const hasPersistedAssistantReplyAfterUser = (logs, sentContent) => {
-  const normalizedContent = String(sentContent || "").trim();
-  if (!normalizedContent) return false;
-
-  let latestMatchingUserIndex = -1;
-  logs.forEach((item, index) => {
-    if (messageRoleEquals(item, "user") && String(item.content || "").trim() === normalizedContent) {
-      latestMatchingUserIndex = index;
-    }
-  });
-  if (latestMatchingUserIndex === -1) return false;
-
-  return logs
-    .slice(latestMatchingUserIndex + 1)
-    .some((item) => messageRoleEquals(item, "assistant") && String(item.content || "").trim());
+const countAnsweredTurns = (logs, content, end = logs.length) => {
+  let count = 0;
+  for (let i = 1; i < end; i++) {
+    if (messageRoleEquals(logs[i - 1], "user") && logs[i - 1].content?.trim() === content
+        && messageRoleEquals(logs[i], "assistant") && logs[i].streamFinished && logs[i].status !== "error") count++;
+  }
+  return count;
 };
 
-const recoverPersistedStreamReply = async (sentContent) => {
-  if (!sessionId.value) return false;
+const recoverPersistedStreamReply = async (sentContent, replyIndex) => {
+  const requestedSession = sessionId.value;
+  if (!requestedSession) return false;
   try {
-    const res = await getInterviewSession(sessionId.value);
+    const res = await getInterviewSession(requestedSession);
+    if (disposed || requestedSession !== sessionId.value) return null;
     const data = res.data || {};
     const normalizedLogs = normalizeChatLogs(data.chatLogs);
-    if (!hasPersistedAssistantReplyAfterUser(normalizedLogs, sentContent)) {
+    if (data.status === 1) {
+      const streamed = chatLogs.value[replyIndex]?.rawContent || "";
+      sessionData.value = { ...data, chatLogs: normalizedLogs };
+      const last = normalizedLogs.at(-1);
+      finishInterviewReply(last?.messageRole === "assistant" ? last.content : "", streamed);
+      return true;
+    }
+    if (countAnsweredTurns(normalizedLogs, sentContent) <= countAnsweredTurns(chatLogs.value, sentContent, replyIndex - 1)) {
       return false;
     }
 
@@ -1034,7 +1007,7 @@ const recoverPersistedStreamReply = async (sentContent) => {
     return true;
   } catch (syncError) {
     console.warn("流式回复失败后同步服务端会话失败", syncError);
-    return false;
+    return null;
   }
 };
 
@@ -1265,22 +1238,20 @@ const stopTypingMachine = () => {
   }
 };
 
-const startTypingMachine = (tempMsgId) => {
+const startTypingMachine = (getCurrentReply) => {
   stopTypingMachine();
   typingTimer = setInterval(() => {
-    const logs = sessionData.value?.chatLogs || [];
-    const msgIndex = logs.findIndex((item) => item.id === tempMsgId);
-    if (msgIndex === -1) {
+    const msg = getCurrentReply();
+    if (!msg) {
       stopTypingMachine();
       return;
     }
 
-    const msg = logs[msgIndex];
     if (msg.pendingContent.length > 0) {
       msg.displayContent += msg.pendingContent[0];
       msg.pendingContent = msg.pendingContent.substring(1);
       msg.status = "streaming";
-      nextTick(() => scrollToBottom());
+      scrollToBottom();
       return;
     }
 
@@ -1320,8 +1291,10 @@ const retryInterviewWithPlatformAi = () => {
   const content = customAiFallback.value.content;
   if (!content) return;
   clearCustomAiFallback();
-  sendMessage(content, { fallbackToPlatform: true });
+  sendMessage(content, { fallbackToPlatform: true, retry: true });
 };
+
+const retryTurn = () => sendMessage(chatLogs.value.at(-2)?.content, { retry: true });
 
 const shouldAttemptPersistedReplyRecovery = (err) => (
   !err?.suppressToast
@@ -1333,9 +1306,22 @@ const sendMessage = async (overrideContent = "", options = {}) => {
   // Element Plus 点击事件会传入 PointerEvent，只有语音通话自动发送时才允许用字符串覆盖输入框内容。
   const messageSource = typeof overrideContent === "string" && overrideContent ? overrideContent : inputMessage.value;
   const content = messageSource.trim();
-  if (!content || !sessionId.value || !sessionData.value || replyLocked.value) {
+  if (!content || !sessionId.value || !isInProgress.value || replyLocked.value) {
     return;
   }
+  const logs = sessionData.value.chatLogs ??= [];
+  if (options.retry) {
+    if (logs.at(-1)?.status !== "error" || logs.at(-2)?.content !== content) return;
+    replyLocked.value = true;
+    stopTypingMachine();
+    const recovered = await recoverPersistedStreamReply(content, logs.length - 1);
+    replyLocked.value = false;
+    if (recovered !== false) {
+      if (recovered === null && !disposed) ElMessage.warning("暂时无法核对本轮记录，请稍后重试");
+      return;
+    }
+  }
+  retryableReply.value = null;
   clearCustomAiFallback();
   if (isVoiceSession.value && voiceCall.isTextFallbackMode.value) {
     voiceCall.clearPendingTranscript();
@@ -1360,24 +1346,24 @@ const sendMessage = async (overrideContent = "", options = {}) => {
     createTime: now,
   };
 
-  sessionData.value.chatLogs = [
-    ...(sessionData.value.chatLogs || []),
-    { id: `user-${Date.now()}`, messageRole: "user", content, createTime: now },
-    assistantMsg,
-  ];
-  inputMessage.value = "";
+  if (options.retry) logs.splice(logs.length - 1, 1, assistantMsg);
+  else logs.push({ id: `user-${Date.now()}`, messageRole: "user", content, createTime: now }, assistantMsg);
+  const replyIndex = logs.length - 1;
+  // 会话重新同步后旧流可能仍有回调，只更新本次追加的消息。
+  const reply = sessionData.value.chatLogs[replyIndex];
+  const getCurrentReply = () => sessionData.value?.chatLogs?.[replyIndex] === reply ? reply : null;
+  if (!options.retry) inputMessage.value = "";
   await nextTick();
   scrollToBottom();
 
   // 网络差或 SSE 中断时直接失败并解锁，避免界面长时间停留在重连状态。
   let streamSucceeded = false;
   let receivedDone = false;
-  startTypingMachine(tempMsgId);
+  startTypingMachine(getCurrentReply);
 
   const applyStreamPayload = (payload) => {
-    const msgIndex = sessionData.value.chatLogs.findIndex((item) => item.id === tempMsgId);
-    if (msgIndex === -1) return;
-    const msg = sessionData.value.chatLogs[msgIndex];
+    const msg = getCurrentReply();
+    if (!msg) return;
 
     if (payload.type === "content") {
       const normalizedData = (payload.content || "").replace(/\r/g, "");
@@ -1398,6 +1384,17 @@ const sendMessage = async (overrideContent = "", options = {}) => {
     if (payload.type === "done") {
       receivedDone = true;
       msg.streamFinished = true;
+      if (payload.sessionEnded) {
+        const streamed = msg.rawContent;
+        msg.content = payload.closingMessage || msg.rawContent;
+        msg.displayContent = msg.content;
+        msg.rawContent = msg.content;
+        msg.pendingContent = "";
+        msg.status = "done";
+        sessionData.value.status = 1;
+        finishInterviewReply(msg.content, streamed);
+        return;
+      }
       if (isVoiceSession.value) {
         textToSpeech.flushRemaining(INTERVIEW_STREAM_SPEECH_OPTIONS);
       }
@@ -1500,10 +1497,6 @@ const sendMessage = async (overrideContent = "", options = {}) => {
 
     // 只有当前 SSE 流完整结束才标记成功，中断时交给外层错误状态处理。
     streamSucceeded = true;
-    const msgIndex = sessionData.value.chatLogs.findIndex((item) => item.id === tempMsgId);
-    if (msgIndex !== -1) {
-      sessionData.value.chatLogs[msgIndex].streamFinished = true;
-    }
     if (activeStreamController === streamController) {
       activeStreamController = null;
     }
@@ -1512,16 +1505,14 @@ const sendMessage = async (overrideContent = "", options = {}) => {
   } catch (err) {
     // AbortError 是主动取消（路由切换、连发新消息、组件卸载），不展示错误 toast。
     if (err?.name === "AbortError") {
-      const msgIndex = sessionData.value?.chatLogs?.findIndex((item) => item.id === tempMsgId);
-      if (msgIndex !== undefined && msgIndex !== -1) {
-        sessionData.value.chatLogs[msgIndex].streamFinished = true;
-      }
+      const msg = getCurrentReply();
+      if (msg) msg.streamFinished = true;
       replyLocked.value = false;
       sending.value = false;
       return;
     }
     if (shouldAttemptPersistedReplyRecovery(err)) {
-      const recovered = await recoverPersistedStreamReply(content);
+      const recovered = await recoverPersistedStreamReply(content, replyIndex);
       if (recovered) {
         streamSucceeded = true;
         replyLocked.value = false;
@@ -1543,11 +1534,14 @@ const sendMessage = async (overrideContent = "", options = {}) => {
         ElMessage.error(err.message || "发送消息失败，请稍后重试");
       }
     }
-    const msgIndex = sessionData.value.chatLogs.findIndex((item) => item.id === tempMsgId);
-    if (msgIndex !== -1) {
-      sessionData.value.chatLogs[msgIndex].streamFinished = true;
+    const msg = getCurrentReply();
+    if (msg) {
+      msg.streamFinished = true;
       if (!streamSucceeded) {
-        sessionData.value.chatLogs[msgIndex].status = "error";
+        msg.status = "error";
+        msg.pendingContent = "";
+        stopTypingMachine();
+        if (!err?.suppressToast && !isCustomAiRecoverableError(err)) retryableReply.value = msg;
       }
     }
     replyLocked.value = false;
@@ -1668,7 +1662,7 @@ const expandVoiceCall = () => {
 
 const ensureReportRoutePrefetched = () => {
   if (!reportRoutePrefetchPromise) {
-    // 结束面试后会立即进入报告等待页，提前拉取报告页 chunk，避免确认后先白屏再显示等待态。
+    // 提前加载报告页，让倒计时结束或手动跳转时都能直接显示等待态。
     reportRoutePrefetchPromise = prefetchInterviewReportRoute()?.catch(() => {
       reportRoutePrefetchPromise = null;
     }) || null;
@@ -1682,6 +1676,52 @@ const endInterview = () => {
   }
   ensureReportRoutePrefetched();
   showEndDialog.value = true;
+};
+
+const stopReportCountdown = () => {
+  closingSpeechPending.value = false;
+  clearTimeout(closingSpeechTimeout);
+  clearInterval(reportCountdownTimer);
+  reportCountdownTimer = null;
+  reportCountdown.value = null;
+};
+
+const finishInterviewReply = (closing, streamed = "") => {
+  if (disposed || closingSpeechPending.value || reportCountdownTimer !== null) return;
+  stopTypingMachine();
+  voiceCall.endVoiceCall({ finishPlayback: true });
+  showEndDialog.value = false;
+  ensureReportRoutePrefetched();
+  scrollToBottom();
+  if (closing && isVoiceSession.value && textToSpeech.isSupported.value) {
+    textToSpeech.speakStreaming(getAssistantSpeechDelta(streamed, closing), INTERVIEW_STREAM_SPEECH_OPTIONS);
+    textToSpeech.flushRemaining(INTERVIEW_STREAM_SPEECH_OPTIONS);
+    if (textToSpeech.isActive.value) {
+      closingSpeechPending.value = true;
+      // 部分浏览器丢失播放结束事件，避免永久停在结束语。
+      closingSpeechTimeout = setTimeout(() => {
+        textToSpeech.stop();
+        startReportCountdown();
+      }, 120000);
+      return;
+    }
+  }
+  startReportCountdown();
+};
+
+watch(textToSpeech.isActive, (active) => {
+  if (!active && closingSpeechPending.value) startReportCountdown();
+});
+
+const startReportCountdown = () => {
+  if (disposed || reportCountdownTimer !== null) return;
+  clearTimeout(closingSpeechTimeout);
+  closingSpeechPending.value = false;
+  reportCountdown.value = 5;
+  reportCountdownTimer = setInterval(() => {
+    if (reportCountdown.value <= 1) viewReport();
+    else reportCountdown.value--;
+  }, 1000);
 };
 
 const confirmEndInterview = async () => {
@@ -1702,12 +1742,14 @@ const confirmEndInterview = async () => {
 };
 
 const viewReport = () => {
+  stopReportCountdown();
   if (!sessionId.value) return;
   ensureReportRoutePrefetched();
   router.push(`/interview/report/${sessionId.value}`);
 };
 
 const goBack = () => {
+  stopReportCountdown();
   router.back();
 };
 
@@ -1715,7 +1757,11 @@ onMounted(() => {
   fetchSessionDetail();
 });
 
+watch(sessionId, stopReportCountdown);
+
 onBeforeUnmount(() => {
+  disposed = true;
+  stopReportCountdown();
   // 组件卸载时主动中止正在进行的 SSE 流，避免后台 reader 继续向已被销毁的状态写入。
   abortActiveStream("component-unmount");
   stopTypingMachine();
@@ -2931,12 +2977,18 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 16px;
   font-size: 14px;
   color: var(--text-muted);
   background: rgba(255, 255, 255, 0.92);
   border-top: 1px solid rgba(243, 216, 199, 0.3);
+}
+
+.ended-notice strong {
+  color: var(--interview-accent-strong);
+  font-variant-numeric: tabular-nums;
 }
 
 .ended-notice .el-icon {

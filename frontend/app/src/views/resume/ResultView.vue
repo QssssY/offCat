@@ -596,6 +596,7 @@
 </template>
 
 <script setup>
+import { formatHistoryTime as formatTime } from '@/utils/date'
 import { ref, computed, nextTick, onUnmounted, watch, defineAsyncComponent } from 'vue'
 import { useRouter, useRoute, onBeforeRouteLeave } from 'vue-router'
 import {
@@ -704,16 +705,6 @@ const parseModeLabel = computed(() => {
     default:
       return ''
   }
-})
-
-const processingSummaryText = computed(() => {
-  if (isPending.value) {
-    return '当前任务正在排队，系统会自动刷新状态。'
-  }
-  if (isProcessing.value) {
-    return '系统正在提取简历文本并进行 AI 分析，请稍候。'
-  }
-  return ''
 })
 
 // ---- AiLoadingState 相关 ----
@@ -935,18 +926,6 @@ const workExperienceData = computed(() => {
     ]
   }
 })
-
-const formatTime = (timeStr) => {
-  if (!timeStr) return ''
-  const date = new Date(timeStr)
-  return date.toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit'
-  })
-}
 
 const formatRawResult = (result) => {
   if (!result) return ''

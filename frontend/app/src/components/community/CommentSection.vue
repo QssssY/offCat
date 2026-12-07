@@ -352,7 +352,6 @@ const commentText = ref('')
 const commentImages = ref([])
 const composerFocused = ref(false)
 const imageUploading = ref(false)
-const commentImageInput = ref(null)
 const pageNum = ref(1)
 const pageSize = 20
 const commentSectionRef = ref(null)

@@ -41,7 +41,7 @@ public class VersionLogController {
         Page<SysVersionLog> result = sysVersionLogService.page(new Page<>(safePage, safeSize), wrapper);
 
         Map<String, Object> data = new HashMap<>();
-        data.put("records", result.getRecords().stream().map(this::buildResponse).collect(Collectors.toList()));
+        data.put("records", result.getRecords().stream().map(VersionLogResponse::published).collect(Collectors.toList()));
         data.put("total", result.getTotal());
         data.put("page", result.getCurrent());
         data.put("size", result.getSize());
@@ -54,31 +54,7 @@ public class VersionLogController {
         int safeLimit = Math.max(1, Math.min(limit, 20));
         log.info("Get latest version logs, limit: {}, safeLimit: {}", limit, safeLimit);
         List<SysVersionLog> logs = sysVersionLogService.getLatestPublished(safeLimit);
-        return Result.success(logs.stream().map(this::buildResponse).collect(Collectors.toList()));
+        return Result.success(logs.stream().map(VersionLogResponse::published).collect(Collectors.toList()));
     }
 
-    private VersionLogResponse buildResponse(SysVersionLog entity) {
-        return VersionLogResponse.builder()
-                .id(entity.getId())
-                .version(entity.getVersion())
-                .title(entity.getTitle())
-                .content(entity.getContent())
-                .type(entity.getType())
-                .typeDesc(getTypeDesc(entity.getType()))
-                .status(entity.getStatus())
-                .statusDesc("已发布")
-                .publishedAt(entity.getPublishedAt())
-                .createTime(entity.getCreateTime())
-                .updateTime(entity.getUpdateTime())
-                .build();
-    }
-
-    private String getTypeDesc(String type) {
-        return switch (type) {
-            case "major" -> "大版本";
-            case "minor" -> "小版本";
-            case "patch" -> "修补";
-            default -> "未知";
-        };
-    }
 }

@@ -3,6 +3,8 @@ package com.airesume.server.service;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import static com.airesume.server.util.TextNormalizeUtil.trimToNull;
+
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
@@ -27,6 +29,21 @@ public class AiCredentialCrypto {
             throw new IllegalStateException("app.security.api-key-encryption-secret must be at least 16 characters");
         }
         this.keySpec = new SecretKeySpec(sha256(normalizedSecret), "AES");
+    }
+
+    /** 掩盖接口返回值中的密钥，仅保留用于辨识的首尾字符。 */
+    public static String maskApiKey(String apiKey) {
+        String normalized = trimToNull(apiKey);
+        if (normalized == null) {
+            return null;
+        }
+        if (normalized.length() <= 4) {
+            return "****";
+        }
+        if (normalized.length() <= 8) {
+            return normalized.substring(0, 2) + "****";
+        }
+        return normalized.substring(0, 3) + "****" + normalized.substring(normalized.length() - 4);
     }
 
     public String encrypt(String plaintext) {

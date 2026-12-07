@@ -1,5 +1,7 @@
 package com.airesume.server.controller;
 
+import static com.airesume.server.util.TextNormalizeUtil.trimToNull;
+
 import com.airesume.server.common.exception.BusinessException;
 import com.airesume.server.common.result.Result;
 import com.airesume.server.common.util.BatchValidator;
@@ -43,8 +45,8 @@ public class AdminVersionLogController {
             @RequestParam(required = false) Integer status,
             @RequestParam(required = false) String keyword,
             Authentication authentication) {
-        String safeType = normalizeOptionalText(type);
-        String safeKeyword = normalizeOptionalText(keyword);
+        String safeType = trimToNull(type);
+        String safeKeyword = trimToNull(keyword);
         log.info("Admin get version log list, page: {}, size: {}, type: {}, status: {}, keyword: {}",
                 page, size, safeType, status, safeKeyword);
 
@@ -76,7 +78,7 @@ public class AdminVersionLogController {
         wrapper.orderByDesc(SysVersionLog::getCreateTime);
         Page<SysVersionLog> result = sysVersionLogService.page(pageParam, wrapper);
         List<VersionLogResponse> records = result.getRecords().stream()
-                .map(this::buildResponse).collect(Collectors.toList());
+                .map(VersionLogResponse::forAdmin).collect(Collectors.toList());
         Map<String, Object> data = new HashMap<>();
         data.put("records", records);
         data.put("total", result.getTotal());
@@ -200,39 +202,6 @@ public class AdminVersionLogController {
         log.info("Admin batch delete version logs, ids: {}", safeIds);
         sysVersionLogService.removeByIds(safeIds);
         return Result.success("版本日志批量删除成功", null);
-    }
-
-    private VersionLogResponse buildResponse(SysVersionLog entity) {
-        return VersionLogResponse.builder()
-                .id(entity.getId())
-                .version(entity.getVersion())
-                .title(entity.getTitle())
-                .content(entity.getContent())
-                .type(entity.getType())
-                .typeDesc(getTypeDesc(entity.getType()))
-                .status(entity.getStatus())
-                .statusDesc(entity.getStatus() == 1 ? "已发布" : "草稿")
-                .publishedAt(entity.getPublishedAt())
-                .createTime(entity.getCreateTime())
-                .updateTime(entity.getUpdateTime())
-                .build();
-    }
-
-    private String getTypeDesc(String type) {
-        return switch (type) {
-            case "major" -> "大版本";
-            case "minor" -> "小版本";
-            case "patch" -> "修补";
-            default -> "未知";
-        };
-    }
-
-    private String normalizeOptionalText(String value) {
-        if (value == null) {
-            return null;
-        }
-        String normalized = value.trim();
-        return normalized.isEmpty() ? null : normalized;
     }
 
     private boolean isSupportedVersionType(String type) {

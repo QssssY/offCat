@@ -5,6 +5,7 @@ import com.airesume.server.dto.interview.InterviewEvaluationReport;
 import com.airesume.server.dto.interview.InterviewJobTargetContext;
 import com.airesume.server.mock.MockInterviewService;
 import com.airesume.server.service.InterviewAiService;
+import com.airesume.server.service.InterviewTurnPolicy;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -48,6 +49,9 @@ public class MockInterviewAiServiceImpl implements InterviewAiService {
                 sessionId, history == null ? 0 : history.size(),
                 jobTargetContext != null && Boolean.TRUE.equals(jobTargetContext.getJobTargeted()));
         int messageCount = history == null ? 0 : history.size();
+        if (InterviewTurnPolicy.assess(history, userMessage).shouldCloseForNonAnswers()) {
+            return InterviewTurnPolicy.END_SIGNAL;
+        }
         String reply = mockInterviewService.generateMockReply(sessionId, userMessage, messageCount, jobTargetContext);
         return applyVoiceInstructionToMockReply(applyStructuredImmediateFeedback(applyPersona(reply, interviewMode), feedbackMode), interactionType);
     }
@@ -60,10 +64,8 @@ public class MockInterviewAiServiceImpl implements InterviewAiService {
         log.info("[MOCK] 流式生成面试官回复, sessionId: {}, historySize: {}, targeted: {}",
                 sessionId, history == null ? 0 : history.size(),
                 jobTargetContext != null && Boolean.TRUE.equals(jobTargetContext.getJobTargeted()));
-        int messageCount = history == null ? 0 : history.size();
-        String fullReply = applyVoiceInstructionToMockReply(applyStructuredImmediateFeedback(
-                applyPersona(mockInterviewService.generateMockReply(sessionId, userMessage, messageCount, jobTargetContext), interviewMode),
-                feedbackMode), interactionType);
+        String fullReply = generateReply(sessionId, history, userMessage, jobRoleCode, jobRole, difficulty,
+                jobTargetContext, feedbackMode, interviewMode, interactionType);
 
         // 使用 Flux.interval 按 20ms 节奏吐字，避免在 boundedElastic 线程上 Thread.sleep 造成线程阻塞。
         // 500 字回复在旧实现下会阻塞工作线程约 10 秒，并发面试时容易耗尽 boundedElastic 池。

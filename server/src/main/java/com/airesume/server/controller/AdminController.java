@@ -1,5 +1,7 @@
 package com.airesume.server.controller;
 
+import static com.airesume.server.util.TextNormalizeUtil.trimToNull;
+
 import com.airesume.server.common.constants.AiEngineConstants;
 import com.airesume.server.common.constants.InterviewConstants;
 import com.airesume.server.common.constants.PromptConstants;
@@ -1450,7 +1452,7 @@ SysPrompt prompt = new SysPrompt();
                 .businessTypeDesc(getAiBusinessTypeDesc(config.getBusinessType()))
                 .modelName(config.getModelName())
                 .baseUrl(config.getBaseUrl())
-                .apiKey(maskApiKey(aiCredentialCrypto.decrypt(config.getApiKey())))
+                .apiKey(AiCredentialCrypto.maskApiKey(aiCredentialCrypto.decrypt(config.getApiKey())))
                 .supportsMultimodal(config.getSupportsMultimodal())
                 .thinkingMode(config.getThinkingMode())
                 .temperature(config.getTemperature())
@@ -1782,32 +1784,4 @@ private UserListResponse buildUserListResponse(SysUser user) {
         return false;
     }
 
-    /**
-     * 将 API Key 脱敏返回。
-     *
-     * 作用：
-     * 原始密钥只应该保存在数据库中，管理端列表返回时必须遮罩，
-     * 防止前端日志、缓存或截图直接泄露密钥。
-     */
-    private String maskApiKey(String apiKey) {
-        String normalized = trimToNull(apiKey);
-        if (normalized == null) {
-            return null;
-        }
-        if (normalized.length() <= 4) {
-            return "****";
-        }
-        if (normalized.length() <= 8) {
-            return normalized.substring(0, 2) + "****";
-        }
-        return normalized.substring(0, 3) + "****" + normalized.substring(normalized.length() - 4);
-    }
-
-    private String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
-    }
 }

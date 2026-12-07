@@ -1,0 +1,25 @@
+请基于以下信息生成谈薪话术模板。
+公司：%s
+岗位：%s
+经验：%s
+候选人背景：%s
+期望薪资：%s
+当前报价：%s
+谈判目标：%s
+
+输出要求：
+- openingScript：先确认 Offer 细节和薪酬结构，表达感谢和入职意愿。
+- counterOfferScript：先做价值锚定，再提出期望薪资或目标区间，避免生硬要价。
+- benefitTradeoffScript：当现金空间有限时，提供签字费、调薪节点、职级、试用期薪资、假期或发展机会等交换项话术。
+- closingScript：给出双方可推进的收口表达，既明确诉求，也保留继续沟通空间。
+- usageTips：提醒用户如何选择电话/文字、何时发送、哪些表达不要用。
+- 每段话术都应可直接复制给 HR，不要太短，不要用威胁、虚构竞品 Offer 或编造市场数据的方式施压。
+
+JSON 字段：
+{
+  "openingScript": "开场确认话术",
+  "counterOfferScript": "争取更高报价的话术",
+  "benefitTradeoffScript": "薪资外可交换项话术",
+  "closingScript": "收口确认话术",
+  "usageTips": ["使用提醒1", "使用提醒2", "使用提醒3"]
+}

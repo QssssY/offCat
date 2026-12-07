@@ -417,20 +417,6 @@ const normalizedFormInterviewTags = computed(() => normalizeTagList(formData.int
 const currentTemplateConfig = computed(() => resolveTemplateConfig(formData.tagType))
 
 /**
- * 预览用岗位名称。
- * 作用：名称为空时给出占位，避免预览区空白。
- */
-const previewRoleName = computed(() => {
-  return formData.roleName?.trim() || '岗位名称未填写'
-})
-
-/**
- * 预览用标签数组。
- * 作用：将最终提交前的标签结果直接用于预览。
- */
-const previewTags = computed(() => normalizedFormInterviewTags.value)
-
-/**
  * 表格筛选结果。
  * 作用：将关键词与状态筛选统一在前端计算，不改变后端接口契约。
  */

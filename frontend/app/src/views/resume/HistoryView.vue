@@ -170,6 +170,7 @@
 </template>
 
 <script setup>
+import { formatHistoryTime as formatTime } from '@/utils/date'
 import { ref, onMounted, onUnmounted } from "vue";
 import { useRouter } from "vue-router";
 import { Clock } from "@element-plus/icons-vue";
@@ -218,18 +219,6 @@ const getFileName = (row) => extractFileName(row.fileUrl);
 const getParseModeLabel = (mode) => {
   const map = { TEXT: "文本解析", MULTIMODAL: "多模态", OCR: "OCR", MIXED: "混合解析" };
   return map[mode] || mode;
-};
-
-const formatTime = (timeStr) => {
-  if (!timeStr) return "";
-  const date = new Date(timeStr);
-  return date.toLocaleString("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 };
 
 // 获取历史

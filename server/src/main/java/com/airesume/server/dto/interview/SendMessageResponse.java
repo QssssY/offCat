@@ -24,4 +24,6 @@ public class SendMessageResponse {
      * 面试官回复内容
      */
     private String replyContent;
+
+    private boolean sessionEnded;
 }

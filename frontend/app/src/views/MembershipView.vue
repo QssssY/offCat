@@ -189,6 +189,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { NButton, NSkeleton, NTag } from 'naive-ui'
 import { getMembershipPlans } from '@/api/membership'
+import { getPlanNameCn } from '@/constants/membership'
 import FeatureIcon from '@/components/common/FeatureIcon.vue'
 import { useUserStore } from '@/stores/user'
 
@@ -263,28 +264,6 @@ const canPurchase = (plan) => {
   if (isCurrentPlan(plan)) return true
   if ((plan.sort ?? 0) > currentPlanSort.value) return true
   return false
-}
-
-const getPlanNameCn = (planName) => {
-  const nameMap = {
-    'Monthly VIP': '月度会员',
-    'Quarterly VIP': '季度会员',
-    'Yearly VIP': '年度会员'
-  }
-
-  return nameMap[planName] || planName
-}
-
-const getPlanTag = (plan) => {
-  if (isCurrentPlan(plan)) return ''
-
-  const nameMap = {
-    'Monthly VIP': '轻量开启',
-    'Quarterly VIP': '热门推荐',
-    'Yearly VIP': '高频推荐'
-  }
-
-  return nameMap[plan.planName] || ''
 }
 
 const getPlanBenefits = (plan) => {

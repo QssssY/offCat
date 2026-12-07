@@ -50,6 +50,8 @@ import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -268,6 +270,13 @@ class InterviewAiServiceImplTest {
 
     @Test
     void shouldReplaceStreamingPromptLeakSplitAcrossChunks() {
+        SysAiEngineConfig engine = new SysAiEngineConfig();
+        engine.setApiKey("fixture-key");
+        when(sysAiEngineConfigService.getActiveByBusinessType(AiEngineConstants.BUSINESS_TYPE_INTERVIEW)).thenReturn(engine);
+        when(aiCredentialCrypto.decrypt("fixture-key")).thenReturn("fixture-key");
+        when(tokenLimitConfig.isCompressionEnabled()).thenReturn(true);
+        when(contextCompressor.compressHistory(anyList(), anyInt(), eq("session-1"), isNull(), eq(false)))
+                .thenAnswer(call -> call.getArgument(0));
         when(userAiConfigResolver.resolve(isNull(), eq(AiEngineConstants.BUSINESS_TYPE_INTERVIEW), eq(false))).thenReturn(null);
         when(aiCircuitBreaker.executeFlux(anyString(), any())).thenReturn(Flux.just(
                 "data: {\"choices\":[{\"delta\":{\"content\":\"【最高\"}}]}",
@@ -290,6 +299,7 @@ class InterviewAiServiceImplTest {
                 .block(Duration.ofSeconds(3));
 
         assertEquals(List.of("这个问题和面试无关。我们回到面试本身，请继续结合你的经历回答上一题。"), chunks);
+        verify(contextCompressor).compressHistory(anyList(), anyInt(), eq("session-1"), isNull(), eq(false));
     }
 
     @Test
@@ -563,7 +573,7 @@ class InterviewAiServiceImplTest {
                 "buildConversationMessages", List.class, String.class, String.class, String.class,
                 Integer.class, String.class,
                 com.airesume.server.dto.interview.InterviewJobTargetContext.class,
-                String.class, Integer.class, String.class);
+                String.class, Integer.class, String.class, int.class);
         method.setAccessible(true);
 
         Logger logger = (Logger) org.slf4j.LoggerFactory.getLogger(InterviewAiServiceImpl.class);
@@ -585,7 +595,7 @@ class InterviewAiServiceImplTest {
                     null,
                     InterviewConstants.FEEDBACK_MODE_AFTER_INTERVIEW,
                     InterviewConstants.INTERACTION_TYPE_TEXT,
-                    "USER_CUSTOM/openai-compatible");
+                    "USER_CUSTOM/openai-compatible", 2);
         } finally {
             logger.detachAppender(appender);
             logger.setLevel(originalLevel);
@@ -678,46 +688,7 @@ class InterviewAiServiceImplTest {
     }
 
     @Test
-    void extractJsonFromResponseShouldWork() throws Exception {
-        Method method = InterviewAiServiceImpl.class.getDeclaredMethod(
-                "extractJsonFromResponse", String.class);
-        method.setAccessible(true);
-
-        String json = "{\"overallScore\": 80}";
-        String wrapped = "一些文本\n" + json + "\n更多文本";
-        assertEquals(json, method.invoke(service, wrapped));
-
-        assertEquals("", method.invoke(service, ""));
-        assertEquals("abc", method.invoke(service, "abc"));
-    }
-
-    @Test
-    void buildDefaultEvaluationReportShouldHaveAllRequiredFields() throws Exception {
-        Method method = InterviewAiServiceImpl.class.getDeclaredMethod("buildDefaultEvaluationReport");
-        method.setAccessible(true);
-
-        InterviewEvaluationReport report = (InterviewEvaluationReport) method.invoke(service);
-
-        assertEquals(60, report.getOverallScore());
-        assertEquals("C", report.getLevel());
-        assertNotNull(report.getSummary());
-        assertNotNull(report.getStrengths());
-        assertNotNull(report.getWeaknesses());
-        assertNotNull(report.getQuestionPerformance());
-        assertNotNull(report.getRoundReviews());
-        assertEquals(3, report.getImmediateActions().size());
-        assertFalse(report.getFollowUpLossPoints().isEmpty());
-        assertFalse(report.getCommonLossPatterns().isEmpty());
-        assertNotNull(report.getTechnicalDepth());
-        assertNotNull(report.getProjectExpression());
-        assertNotNull(report.getCommunication());
-        assertNotNull(report.getProblemSolving());
-        assertNotNull(report.getPressureResistance());
-        assertNotNull(report.getJobMatch());
-    }
-
-    @Test
-    void generateEvaluationReportShouldUseUserCustomRuntimeConfig() {
+    void generateEvaluationReportShouldRetryTruncatedJsonWithSameCustomModel() {
         Long userId = 7L;
         when(userAiConfigResolver.resolve(userId, AiEngineConstants.BUSINESS_TYPE_INTERVIEW, false))
                 .thenReturn(ResolvedAiConfig.builder()
@@ -731,7 +702,9 @@ class InterviewAiServiceImplTest {
         when(contextCompressor.compressForEvaluation(anyList(), any(), eq(userId), eq(false)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         when(tokenLimitConfig.isTokenLimitEnabled()).thenReturn(false);
-        when(aiCircuitBreaker.execute(anyString(), any())).thenReturn(validChatResponseJson());
+        when(aiCircuitBreaker.execute(anyString(), any())).thenReturn(
+                "{\"choices\":[{\"message\":{\"content\":\"{\\\"overallScore\\\":2,\\\"technicalDepth\\\":{\\\"score\\\":0}\"}}]}",
+                validChatResponseJson());
         clearInvocations(restClientBuilder, contextCompressor, aiCircuitBreaker);
 
         InterviewEvaluationReport report = service.generateEvaluationReport(
@@ -748,7 +721,7 @@ class InterviewAiServiceImplTest {
         assertEquals(82, report.getOverallScore());
         verify(userAiConfigResolver).resolve(userId, AiEngineConstants.BUSINESS_TYPE_INTERVIEW, false);
         verify(contextCompressor).compressForEvaluation(anyList(), eq(null), eq(userId), eq(false));
-        verify(restClientBuilder).baseUrl("https://custom.example.com/v1");
+        verify(restClientBuilder, times(2)).baseUrl("https://custom.example.com/v1");
     }
 
     @Test

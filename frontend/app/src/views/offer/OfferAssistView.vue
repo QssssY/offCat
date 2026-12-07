@@ -169,9 +169,9 @@
             </div>
 
             <template v-else-if="activeTab === 'simulate' && simulationResult">
-              <ResultBlock title="场景判断" :content="simulationResult.sceneSummary" tone="plain" />
+              <ResultBlock title="场景判断" :content="simulationResult.sceneSummary" />
               <ResultBlock title="建议回复" :content="simulationResult.candidateReply" tone="highlight" />
-              <ResultBlock title="推进策略" :content="simulationResult.responseStrategy" tone="plain" />
+              <ResultBlock title="推进策略" :content="simulationResult.responseStrategy" />
               <ResultList title="风险提醒" :items="simulationResult.riskReminders" />
               <ResultList title="下一步行动" :items="simulationResult.nextActions" />
             </template>
@@ -179,8 +179,8 @@
             <template v-else-if="activeTab === 'script' && scriptResult">
               <ResultBlock title="开场确认" :content="scriptResult.openingScript" tone="highlight" />
               <ResultBlock title="争取报价" :content="scriptResult.counterOfferScript" tone="highlight" />
-              <ResultBlock title="交换项话术" :content="scriptResult.benefitTradeoffScript" tone="plain" />
-              <ResultBlock title="收口确认" :content="scriptResult.closingScript" tone="plain" />
+              <ResultBlock title="交换项话术" :content="scriptResult.benefitTradeoffScript" />
+              <ResultBlock title="收口确认" :content="scriptResult.closingScript" />
               <ResultList title="使用提醒" :items="scriptResult.usageTips" />
             </template>
 

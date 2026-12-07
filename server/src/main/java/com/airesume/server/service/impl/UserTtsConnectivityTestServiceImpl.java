@@ -1,5 +1,7 @@
 package com.airesume.server.service.impl;
 
+import static com.airesume.server.util.TextNormalizeUtil.trimToNull;
+
 import com.airesume.server.common.constants.TtsProviderConstants;
 import com.airesume.server.common.exception.BusinessException;
 import com.airesume.server.common.result.ResultCode;
@@ -12,10 +14,8 @@ import com.airesume.server.service.UserTtsConnectivityTestService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -139,11 +139,11 @@ public class UserTtsConnectivityTestServiceImpl implements UserTtsConnectivityTe
                     .uri(endpointPath)
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey)
                     .accept(MediaType.APPLICATION_JSON)
-                    .body(buildQwenRequestBody(model, voiceId, "你好"))
+                    .body(TtsProviderAudio.buildQwenRequestBody(model, voiceId, "你好"))
                     .retrieve()
                     .body(String.class);
-            String audioUrl = extractQwenAudioUrl(responseJson);
-            if (!isTrustedQwenAudioUrl(audioUrl)) {
+            String audioUrl = TtsProviderAudio.extractQwenAudioUrl(objectMapper, responseJson);
+            if (!TtsProviderAudio.isTrustedQwenAudioUrl(audioUrl)) {
                 throw new BusinessException(ResultCode.CUSTOM_AI_CONNECTIVITY_FAILED, "Qwen TTS 返回了不可信的音频地址");
             }
             return UserTtsConnectivityTestResponse.builder()
@@ -174,7 +174,7 @@ public class UserTtsConnectivityTestServiceImpl implements UserTtsConnectivityTe
                     .uri(endpointPath)
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey)
                     .accept(MediaType.APPLICATION_OCTET_STREAM, MediaType.valueOf("audio/mpeg"))
-                    .body(buildXaiRequestBody(voiceId, "你好"))
+                    .body(TtsProviderAudio.buildXaiRequestBody(voiceId, "你好"))
                     .retrieve()
                     .body(byte[].class);
             if (audioBytes == null || audioBytes.length == 0) {
@@ -342,53 +342,6 @@ public class UserTtsConnectivityTestServiceImpl implements UserTtsConnectivityTe
         return body;
     }
 
-    private Map<String, Object> buildGeminiRequestBody(String voiceId, String text) {
-        Map<String, Object> prebuiltVoiceConfig = new LinkedHashMap<>();
-        prebuiltVoiceConfig.put("voiceName", voiceId);
-        Map<String, Object> voiceConfig = new LinkedHashMap<>();
-        voiceConfig.put("prebuiltVoiceConfig", prebuiltVoiceConfig);
-        Map<String, Object> speechConfig = new LinkedHashMap<>();
-        speechConfig.put("voiceConfig", voiceConfig);
-        Map<String, Object> generationConfig = new LinkedHashMap<>();
-        generationConfig.put("responseModalities", List.of("AUDIO"));
-        generationConfig.put("speechConfig", speechConfig);
-        Map<String, Object> part = new LinkedHashMap<>();
-        part.put("text", text);
-        Map<String, Object> content = new LinkedHashMap<>();
-        content.put("parts", List.of(part));
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("contents", List.of(content));
-        body.put("generationConfig", generationConfig);
-        return body;
-    }
-
-    private Map<String, Object> buildMiniMaxRequestBody(String model, String voiceId, String text) {
-        Map<String, Object> voiceSetting = new LinkedHashMap<>();
-        voiceSetting.put("voice_id", voiceId);
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", model);
-        body.put("text", text);
-        body.put("voice_setting", voiceSetting);
-        return body;
-    }
-
-    private Map<String, Object> buildXaiRequestBody(String voiceId, String text) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("input", text);
-        body.put("voice", voiceId);
-        return body;
-    }
-
-    private Map<String, Object> buildQwenRequestBody(String model, String voiceId, String text) {
-        Map<String, Object> input = new LinkedHashMap<>();
-        input.put("text", text);
-        input.put("voice", voiceId);
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", model);
-        body.put("input", input);
-        return body;
-    }
-
     /**
      * 解析 Chat Completions TTS 返回的 base64 音频，缺失、非法或空音频都视为上游协议不符合预期。
      */
@@ -408,108 +361,6 @@ public class UserTtsConnectivityTestServiceImpl implements UserTtsConnectivityTe
         } catch (JsonProcessingException | IllegalArgumentException ex) {
             throw new BusinessException(ResultCode.CUSTOM_AI_CALL_FAILED, "TTS 响应中未找到有效音频数据");
         }
-    }
-
-    private TtsAudioResult decodeGeminiAudioResult(String responseJson) {
-        try {
-            JsonNode inlineData = objectMapper.readTree(responseJson).path("candidates").path(0)
-                    .path("content").path("parts").path(0).path("inlineData");
-            String mimeType = inlineData.path("mimeType").asText("");
-            String audioData = trimToNull(inlineData.path("data").asText(null));
-            if (audioData == null) {
-                throw new BusinessException(ResultCode.CUSTOM_AI_CALL_FAILED, "TTS 响应中未找到音频数据");
-            }
-            byte[] audioBytes = Base64.getDecoder().decode(audioData);
-            if (audioBytes.length == 0) {
-                throw new BusinessException(ResultCode.CUSTOM_AI_CALL_FAILED, "TTS 返回音频为空");
-            }
-            if (mimeType.toLowerCase().startsWith("audio/l16")) {
-                return TtsAudioResult.of(wrapPcmAsWav(audioBytes, 24000, 1, 16), "audio/wav");
-            }
-            return TtsAudioResult.of(audioBytes, mimeType.isBlank() ? "audio/mpeg" : mimeType);
-        } catch (BusinessException ex) {
-            throw ex;
-        } catch (Exception ex) {
-            throw new BusinessException(ResultCode.CUSTOM_AI_CALL_FAILED, "TTS 响应中未找到有效音频数据");
-        }
-    }
-
-    private byte[] decodeMiniMaxAudio(String responseJson) {
-        try {
-            String hexAudio = trimToNull(objectMapper.readTree(responseJson).path("data").path("audio").asText(null));
-            if (hexAudio == null || hexAudio.length() % 2 != 0) {
-                throw new BusinessException(ResultCode.CUSTOM_AI_CALL_FAILED, "TTS 响应中未找到音频数据");
-            }
-            byte[] audioBytes = new byte[hexAudio.length() / 2];
-            for (int i = 0; i < audioBytes.length; i++) {
-                int index = i * 2;
-                audioBytes[i] = (byte) Integer.parseInt(hexAudio.substring(index, index + 2), 16);
-            }
-            if (audioBytes.length == 0) {
-                throw new BusinessException(ResultCode.CUSTOM_AI_CALL_FAILED, "TTS 返回音频为空");
-            }
-            return audioBytes;
-        } catch (BusinessException ex) {
-            throw ex;
-        } catch (Exception ex) {
-            throw new BusinessException(ResultCode.CUSTOM_AI_CALL_FAILED, "TTS 响应中未找到有效音频数据");
-        }
-    }
-
-    private String extractQwenAudioUrl(String responseJson) {
-        try {
-            String audioUrl = trimToNull(objectMapper.readTree(responseJson)
-                    .path("output").path("audio").path("url").asText(null));
-            if (audioUrl == null) {
-                throw new BusinessException(ResultCode.CUSTOM_AI_CALL_FAILED, "TTS 响应中未找到音频地址");
-            }
-            return audioUrl;
-        } catch (BusinessException ex) {
-            throw ex;
-        } catch (Exception ex) {
-            throw new BusinessException(ResultCode.CUSTOM_AI_CALL_FAILED, "TTS 响应中未找到有效音频地址");
-        }
-    }
-
-    private byte[] wrapPcmAsWav(byte[] pcmBytes, int sampleRate, int channels, int bitsPerSample) {
-        int byteRate = sampleRate * channels * bitsPerSample / 8;
-        int blockAlign = channels * bitsPerSample / 8;
-        try {
-            ByteArrayOutputStream out = new ByteArrayOutputStream(44 + pcmBytes.length);
-            writeAscii(out, "RIFF");
-            writeLittleEndianInt(out, 36 + pcmBytes.length);
-            writeAscii(out, "WAVE");
-            writeAscii(out, "fmt ");
-            writeLittleEndianInt(out, 16);
-            writeLittleEndianShort(out, 1);
-            writeLittleEndianShort(out, channels);
-            writeLittleEndianInt(out, sampleRate);
-            writeLittleEndianInt(out, byteRate);
-            writeLittleEndianShort(out, blockAlign);
-            writeLittleEndianShort(out, bitsPerSample);
-            writeAscii(out, "data");
-            writeLittleEndianInt(out, pcmBytes.length);
-            out.writeBytes(pcmBytes);
-            return out.toByteArray();
-        } catch (Exception ex) {
-            throw new BusinessException(ResultCode.CUSTOM_AI_CALL_FAILED, "TTS 音频封装失败");
-        }
-    }
-
-    private void writeAscii(ByteArrayOutputStream out, String value) {
-        out.writeBytes(value.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-    }
-
-    private void writeLittleEndianInt(ByteArrayOutputStream out, int value) {
-        out.write(value & 0xff);
-        out.write((value >> 8) & 0xff);
-        out.write((value >> 16) & 0xff);
-        out.write((value >> 24) & 0xff);
-    }
-
-    private void writeLittleEndianShort(ByteArrayOutputStream out, int value) {
-        out.write(value & 0xff);
-        out.write((value >> 8) & 0xff);
     }
 
     private RestClient createRestClient(String baseUrl) {
@@ -568,31 +419,6 @@ public class UserTtsConnectivityTestServiceImpl implements UserTtsConnectivityTe
         return resolved.replace("{model}", model);
     }
 
-    private boolean isTrustedQwenAudioUrl(String audioUrl) {
-        try {
-            URI uri = URI.create(audioUrl);
-            String host = uri.getHost();
-            String scheme = uri.getScheme();
-            String normalizedHost = host == null ? "" : host.toLowerCase(java.util.Locale.ROOT);
-            return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
-                    && normalizedHost.matches(".+\\.oss-[a-z0-9-]+\\.aliyuncs\\.com");
-        } catch (Exception ex) {
-            return false;
-        }
-    }
-
-    private String resolveDownloadedAudioContentType(MediaType responseContentType, String audioUrl) {
-        if (responseContentType != null) {
-            return responseContentType.toString();
-        }
-        String path = URI.create(audioUrl).getPath();
-        String lowerPath = path == null ? "" : path.toLowerCase(java.util.Locale.ROOT);
-        if (lowerPath.endsWith(".wav")) {
-            return "audio/wav";
-        }
-        return "audio/mpeg";
-    }
-
     private String validateBaseUrl(String baseUrl) {
         try {
             return PublicHttpsUrlValidator.validate(normalizeRequired(baseUrl, "TTS 地址不能为空"), "TTS 地址不能为空");
@@ -607,14 +433,6 @@ public class UserTtsConnectivityTestServiceImpl implements UserTtsConnectivityTe
             throw new BusinessException(ResultCode.CUSTOM_AI_CONFIG_INVALID, message);
         }
         return normalized;
-    }
-
-    private String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private String normalizeProvider(String provider) {
@@ -668,10 +486,10 @@ public class UserTtsConnectivityTestServiceImpl implements UserTtsConnectivityTe
                     .uri(endpointPath)
                     .header("x-goog-api-key", apiKey)
                     .accept(MediaType.APPLICATION_JSON)
-                    .body(buildGeminiRequestBody(voiceId, "你好"))
+                    .body(TtsProviderAudio.buildGeminiRequestBody(voiceId, "你好"))
                     .retrieve()
                     .body(String.class);
-            return decodeGeminiAudioResult(responseJson);
+            return TtsProviderAudio.decodeGeminiAudioResult(objectMapper, responseJson);
         } catch (BusinessException ex) {
             throw ex;
         } catch (Exception ex) {
@@ -695,10 +513,10 @@ public class UserTtsConnectivityTestServiceImpl implements UserTtsConnectivityTe
                     .uri(endpointPath)
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey)
                     .accept(MediaType.APPLICATION_JSON)
-                    .body(buildMiniMaxRequestBody(model, voiceId, "你好"))
+                    .body(TtsProviderAudio.buildMiniMaxRequestBody(model, voiceId, "你好"))
                     .retrieve()
                     .body(String.class);
-            return TtsAudioResult.of(decodeMiniMaxAudio(responseJson), "audio/mpeg");
+            return TtsAudioResult.of(TtsProviderAudio.decodeMiniMaxAudio(objectMapper, responseJson), "audio/mpeg");
         } catch (BusinessException ex) {
             throw ex;
         } catch (Exception ex) {
@@ -717,7 +535,7 @@ public class UserTtsConnectivityTestServiceImpl implements UserTtsConnectivityTe
                 .uri(endpointPath)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey)
                 .accept(MediaType.APPLICATION_OCTET_STREAM, MediaType.valueOf("audio/mpeg"))
-                .body(buildXaiRequestBody(voiceId, "你好"))
+                .body(TtsProviderAudio.buildXaiRequestBody(voiceId, "你好"))
                 .retrieve()
                 .body(byte[].class);
         if (audioBytes == null || audioBytes.length == 0) {
@@ -741,11 +559,11 @@ public class UserTtsConnectivityTestServiceImpl implements UserTtsConnectivityTe
                     .uri(endpointPath)
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey)
                     .accept(MediaType.APPLICATION_JSON)
-                    .body(buildQwenRequestBody(model, voiceId, "你好"))
+                    .body(TtsProviderAudio.buildQwenRequestBody(model, voiceId, "你好"))
                     .retrieve()
                     .body(String.class);
-            String audioUrl = extractQwenAudioUrl(responseJson);
-            if (!isTrustedQwenAudioUrl(audioUrl)) {
+            String audioUrl = TtsProviderAudio.extractQwenAudioUrl(objectMapper, responseJson);
+            if (!TtsProviderAudio.isTrustedQwenAudioUrl(audioUrl)) {
                 throw new BusinessException(ResultCode.CUSTOM_AI_CONNECTIVITY_FAILED, "Qwen TTS 返回了不可信的音频地址");
             }
             ResponseEntity<byte[]> audioResponse = createStandaloneRestClient()
@@ -761,7 +579,7 @@ public class UserTtsConnectivityTestServiceImpl implements UserTtsConnectivityTe
                 throw new BusinessException(ResultCode.CUSTOM_AI_CONNECTIVITY_FAILED, "TTS 返回音频为空");
             }
             return TtsAudioResult.of(audioBytes,
-                    resolveDownloadedAudioContentType(audioResponse.getHeaders().getContentType(), audioUrl));
+                    TtsProviderAudio.resolveDownloadedAudioContentType(audioResponse.getHeaders().getContentType(), audioUrl));
         } catch (BusinessException ex) {
             throw ex;
         } catch (Exception ex) {

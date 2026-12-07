@@ -23,7 +23,6 @@ import com.airesume.server.mapper.InterviewDimensionScoreMapper;
 import com.airesume.server.mapper.InterviewSessionMapper;
 import com.airesume.server.mapper.InterviewChatLogMapper;
 import com.airesume.server.mapper.CommunityPostMapper;
-import com.airesume.server.mock.MockInterviewService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
@@ -70,7 +69,6 @@ public class InterviewService {
 
     private final InterviewSessionMapper interviewSessionMapper;
     private final InterviewMessageService interviewMessageService;
-    private final MockInterviewService mockInterviewService;
     private final InterviewChatLogMapper interviewChatLogMapper;
     private final InterviewAiService interviewAiService;
     private final ObjectMapper objectMapper;
@@ -93,7 +91,6 @@ public class InterviewService {
     public InterviewService(
             InterviewSessionMapper interviewSessionMapper,
             InterviewMessageService interviewMessageService,
-            MockInterviewService mockInterviewService,
             InterviewChatLogMapper interviewChatLogMapper,
             InterviewAiService interviewAiService,
             ObjectMapper objectMapper,
@@ -110,7 +107,6 @@ public class InterviewService {
             UserAiUsageLimitService userAiUsageLimitService) {
         this.interviewSessionMapper = interviewSessionMapper;
         this.interviewMessageService = interviewMessageService;
-        this.mockInterviewService = mockInterviewService;
         this.interviewChatLogMapper = interviewChatLogMapper;
         this.interviewAiService = interviewAiService;
         this.objectMapper = objectMapper;
@@ -133,7 +129,6 @@ public class InterviewService {
     public InterviewService(
             InterviewSessionMapper interviewSessionMapper,
             InterviewMessageService interviewMessageService,
-            MockInterviewService mockInterviewService,
             InterviewChatLogMapper interviewChatLogMapper,
             InterviewAiService interviewAiService,
             ObjectMapper objectMapper,
@@ -146,7 +141,7 @@ public class InterviewService {
             CommunityPostMapper communityPostMapper,
             InterviewDimensionScoreService dimensionScoreService,
             Executor aiAsyncExecutor) {
-        this(interviewSessionMapper, interviewMessageService, mockInterviewService, interviewChatLogMapper,
+        this(interviewSessionMapper, interviewMessageService, interviewChatLogMapper,
                 interviewAiService, objectMapper, sysJobRoleService, transactionTemplate, userQuotaService,
                 mockInterviewJobTargetService, notificationService, dimensionScoreMapper, communityPostMapper,
                 dimensionScoreService, aiAsyncExecutor, null, null);
@@ -342,13 +337,9 @@ public class InterviewService {
             throw e;
         }
 
+        session = lockActiveSession(sessionId);
         interviewMessageService.saveMessage(session, InterviewConstants.ROLE_USER, request.getContent());
-        interviewMessageService.saveMessage(session, InterviewConstants.ROLE_ASSISTANT, reply);
-
-        return SendMessageResponse.builder()
-                .sessionId(sessionId)
-                .replyContent(reply)
-                .build();
+        return saveAssistantReply(session, reply);
     }
 
     /**
@@ -394,6 +385,12 @@ public class InterviewService {
             return;
         }
 
+        finishSession(session);
+    }
+
+    private void finishSession(InterviewSession session) {
+        String sessionId = session.getSessionId();
+        Long userId = session.getUserId();
         int updatedRows = interviewSessionMapper.updateStatusIfCurrentStatus(
                 sessionId,
                 userId,
@@ -406,6 +403,20 @@ public class InterviewService {
             return;
         }
 
+        scheduleReportAfterCommit(sessionId);
+        log.info("面试会话结束成功，已提交报告生成任务, sessionId: {}, userId: {}", sessionId, userId);
+    }
+
+    @Transactional
+    public void retryFailedReport(Long userId, String sessionId) {
+        if (interviewSessionMapper.clearFailedReport(sessionId, userId) == 0) {
+            throw new BusinessException("只有本人已生成失败的面试报告可以重试");
+        }
+        dimensionScoreMapper.deleteReportScores(sessionId);
+        scheduleReportAfterCommit(sessionId);
+    }
+
+    private void scheduleReportAfterCommit(String sessionId) {
         Runnable reportTask = () -> triggerEvaluationReportAsync(sessionId);
         if (TransactionSynchronizationManager.isActualTransactionActive()
                 && TransactionSynchronizationManager.isSynchronizationActive()) {
@@ -419,7 +430,6 @@ public class InterviewService {
             reportTask.run();
         }
 
-        log.info("面试会话结束成功，已提交报告生成任务, sessionId: {}, userId: {}", sessionId, userId);
     }
 
     /**
@@ -489,15 +499,9 @@ public class InterviewService {
             if (customAiReportCounted && userAiUsageLimitService != null) {
                 userAiUsageLimitService.rollback(session.getUserId(), UserAiConstants.USAGE_TYPE_INTERVIEW_REPORT);
             }
-            log.warn("异步 AI 评估失败，降级使用 Mock 报告, sessionId: {}, error: {}", sessionId, e.getMessage());
-            InterviewEvaluationReport fallbackReport = buildFallbackEvaluationReport(session, jobTargetContext, e.getMessage());
-            score = fallbackReport.getOverallScore();
-            mockInterviewJobTargetService.updateFeedback(
-                    sessionId,
-                    mockInterviewJobTargetService.buildFeedback(fallbackReport, jobTargetContext)
-            );
-            evaluationReportJson = writeEvaluationReport(fallbackReport);
-            log.info("异步 Mock 评估报告生成成功, sessionId: {}, score: {}", sessionId, score);
+            log.warn("面试报告生成失败, sessionId: {}, error: {}", sessionId, e.getMessage());
+            score = null;
+            evaluationReportJson = "{\"generationStatus\":\"failed\"}";
         }
 
         Integer finalScore = score;
@@ -517,6 +521,10 @@ public class InterviewService {
             return;
         }
 
+        if (finalScore == null) {
+            evictGrowthCaches(session.getUserId());
+            return;
+        }
         // 创建模拟面试完成通知
         notificationService.createNotification(
                 session.getUserId(), "interview", "模拟面试完成",
@@ -701,30 +709,7 @@ public class InterviewService {
     @Transactional(rollbackFor = Exception.class)
     public void saveUserMessage(String sessionId, Long userId, String content) {
         InterviewSession session = getSessionByOwnerOrThrow(sessionId, userId);
-        assertSessionInProgress(session);
-        // 开场白尚未生成完成时，拒绝发送消息，避免上下文缺失
-        if (session.getOpeningGenerated() == null || session.getOpeningGenerated() == 0) {
-            throw new BusinessException("开场白正在生成中，请稍候再发送消息");
-        }
-
-        // 流式回答断线后可能重复请求同一条消息；若最新一条仍是相同用户消息，则直接跳过，避免重复落库。
-        InterviewChatLog latestMessage = selectLatestMessage(sessionId);
-        if (latestMessage != null
-                && InterviewConstants.ROLE_USER.equalsIgnoreCase(latestMessage.getMessageRole())
-                && Objects.equals(latestMessage.getContent(), content)) {
-            log.warn("检测到重复的流式用户消息，跳过写入, sessionId: {}, userId: {}", sessionId, userId);
-            return;
-        }
-
-        InterviewChatLog userMessage = new InterviewChatLog();
-        userMessage.setId(IdWorker.getId());
-        userMessage.setSessionId(sessionId);
-        userMessage.setMessageRole(InterviewConstants.ROLE_USER);
-        userMessage.setContent(content);
-        userMessage.setCreateTime(LocalDateTime.now());
-        userMessage.setUpdateTime(LocalDateTime.now());
-        userMessage.setIsDeleted(0);
-        interviewChatLogMapper.insert(userMessage);
+        saveUserMessage(session, content);
     }
 
     // ===== 预加载 session 的重载方法（避免流式路径重复查询 interview_session）=====
@@ -741,7 +726,7 @@ public class InterviewService {
 
     @Transactional(rollbackFor = Exception.class)
     public void saveUserMessage(InterviewSession session, String content) {
-        assertSessionInProgress(session);
+        session = lockActiveSession(session.getSessionId());
         if (session.getOpeningGenerated() == null || session.getOpeningGenerated() == 0) {
             throw new BusinessException("开场白正在生成中，请稍候再发送消息");
         }
@@ -797,6 +782,8 @@ public class InterviewService {
             Runnable upstreamErrorCallback
     ) throws IOException {
         publisher.subscribe(new Subscriber<>() {
+            private int emitted;
+
             @Override
             public void onSubscribe(Subscription s) {
                 subscriptionRef.set(s);
@@ -814,12 +801,18 @@ public class InterviewService {
                     cancelActiveStream(sessionId, streamClosed, done, subscriptionRef, "emitter_closed_before_chunk");
                     return;
                 }
-                if (item == null || item.isBlank()) {
+                if (item == null || item.isEmpty()) {
                     return;
                 }
                 fullReply.append(item);
+                int chunkTextEnd = item.stripTrailing().length();
+                if (chunkTextEnd == 0) return;
+                int textEnd = fullReply.length() - item.length() + chunkTextEnd;
+                int visibleEnd = InterviewTurnPolicy.streamContentEnd(fullReply, emitted, textEnd);
+                if (visibleEnd == emitted) return;
                 try {
-                    String escaped = escapeJsonForSse(item);
+                    String escaped = escapeJsonForSse(fullReply.substring(emitted, visibleEnd));
+                    emitted = visibleEnd;
                     String jsonData = "{\"type\":\"content\",\"content\":\"" + escaped + "\"}";
                     emitter.send("event: message\ndata: " + jsonData + "\n\n");
                 } catch (IOException e) {
@@ -857,15 +850,25 @@ public class InterviewService {
                 }
                 if (done.compareAndSet(false, true)) {
                     try {
-                        if (fullReply.isEmpty()) {
+                        if (fullReply.toString().isBlank()) {
                             String jsonData = "{\"type\":\"error\",\"message\":\"AI 回复为空，请稍后重试\"}";
                             emitter.send("event: message\ndata: " + jsonData + "\n\n");
                             emitter.complete();
                             return;
                         }
 
-                        persistAssistantMessage(sessionId, fullReply.toString());
-                        emitter.send("event: message\ndata: {\"type\":\"done\"}\n\n");
+                        SendMessageResponse saved = transactionTemplate.execute(status ->
+                                saveAssistantReply(lockActiveSession(sessionId), fullReply.toString()));
+                        if (saved.isSessionEnded()) {
+                            String closingMessage = escapeJsonForSse(saved.getReplyContent());
+                            emitter.send("event: message\ndata: {\"type\":\"done\",\"sessionEnded\":true,\"closingMessage\":\"" + closingMessage + "\"}\n\n");
+                        } else {
+                            if (saved.getReplyContent().length() > emitted) {
+                                String content = escapeJsonForSse(saved.getReplyContent().substring(emitted));
+                                emitter.send("event: message\ndata: {\"type\":\"content\",\"content\":\"" + content + "\"}\n\n");
+                            }
+                            emitter.send("event: message\ndata: {\"type\":\"done\"}\n\n");
+                        }
                         emitter.complete();
                     } catch (Exception e) {
                         log.error("SSE 完成后落库 assistant 消息失败, sessionId: {}", sessionId, e);
@@ -954,18 +957,35 @@ public class InterviewService {
         return true;
     }
 
-    private void persistAssistantMessage(String sessionId, String content) {
-        transactionTemplate.executeWithoutResult(status -> {
-            InterviewChatLog assistantMessage = new InterviewChatLog();
-            assistantMessage.setId(IdWorker.getId());
-            assistantMessage.setSessionId(sessionId);
-            assistantMessage.setMessageRole(InterviewConstants.ROLE_ASSISTANT);
-            assistantMessage.setContent(content);
-            assistantMessage.setCreateTime(LocalDateTime.now());
-            assistantMessage.setUpdateTime(LocalDateTime.now());
-            assistantMessage.setIsDeleted(0);
-            interviewChatLogMapper.insert(assistantMessage);
-        });
+    // 在写入事务中读取最新状态，使并发到达的消息与面试结束按同一行锁串行提交。
+    private InterviewSession lockActiveSession(String sessionId) {
+        InterviewSession session = interviewSessionMapper.selectOne(baseSessionQuery(false)
+                .eq("session_id", sessionId).eq("is_deleted", 0).last("LIMIT 1 FOR UPDATE"));
+        assertSessionInProgress(session);
+        return session;
+    }
+
+    private SendMessageResponse saveAssistantReply(InterviewSession session, String content) {
+        boolean ended = false;
+        String visibleContent = InterviewTurnPolicy.stripEndSignal(content);
+        boolean endSignal = !Objects.equals(content, visibleContent);
+        content = visibleContent;
+        if (endSignal || InterviewTurnPolicy.isSpokenFarewell(content)) {
+            List<InterviewAiService.ChatMessageItem> history = interviewMessageService.getMessageList(session.getSessionId())
+                    .stream().map(log -> new InterviewAiService.ChatMessageItem(log.getMessageRole(), log.getContent()))
+                    .toList();
+            ended = InterviewTurnPolicy.assess(history, null).round() >= InterviewTurnPolicy.MIN_ROUNDS;
+            if (endSignal && content.isBlank()) {
+                content = ended ? InterviewTurnPolicy.closingMessage(session.getInterviewMode())
+                        : "请结合刚才的问题，再举一个具体例子。";
+            }
+        }
+        interviewMessageService.saveMessage(session, InterviewConstants.ROLE_ASSISTANT, content);
+        if (ended) {
+            finishSession(session);
+        }
+        return SendMessageResponse.builder().sessionId(session.getSessionId()).replyContent(content)
+                .sessionEnded(ended).build();
     }
 
     private void validateCreateRequest(CreateSessionRequest request) {
@@ -1154,7 +1174,8 @@ public class InterviewService {
                 .map(log -> ChatMessageResponse.builder()
                         .id(log.getId())
                         .messageRole(log.getMessageRole())
-                        .content(log.getContent())
+                        .content(InterviewConstants.ROLE_ASSISTANT.equalsIgnoreCase(log.getMessageRole())
+                                ? InterviewTurnPolicy.stripEndSignal(log.getContent()) : log.getContent())
                         .createTime(log.getCreateTime())
                         .build())
                 .collect(Collectors.toList());
@@ -1178,7 +1199,7 @@ public class InterviewService {
                 .feedbackMode(resolveFeedbackMode(null, session))
                 .interactionType(resolveInteractionType(session.getInteractionType()))
                 .chatLogs(dtoLogs)
-                .replayRounds(buildReplayRounds(chatLogs))
+                .replayRounds(buildReplayRounds(dtoLogs))
                 .openingPending(session.getOpeningGenerated() == null || session.getOpeningGenerated() == 0)
                 .createTime(session.getCreateTime())
                 .updateTime(session.getUpdateTime())
@@ -1189,16 +1210,16 @@ public class InterviewService {
      * 从原始聊天记录派生“问题-回答-反馈”回放轮次。
      * 同一条 assistant 消息既是上一轮反馈，也可能是下一轮追问，因此不新增存储，只在返回时组织视图数据。
      */
-    private List<InterviewReplayRoundResponse> buildReplayRounds(List<InterviewChatLog> chatLogs) {
+    private List<InterviewReplayRoundResponse> buildReplayRounds(List<ChatMessageResponse> chatLogs) {
         if (chatLogs == null || chatLogs.isEmpty()) {
             return List.of();
         }
 
         List<InterviewReplayRoundResponse> rounds = new java.util.ArrayList<>();
-        InterviewChatLog currentQuestion = null;
+        ChatMessageResponse currentQuestion = null;
         InterviewReplayRoundResponse pendingRound = null;
 
-        for (InterviewChatLog log : chatLogs) {
+        for (ChatMessageResponse log : chatLogs) {
             if (log == null || log.getMessageRole() == null || log.getContent() == null || log.getContent().isBlank()) {
                 continue;
             }
@@ -1288,77 +1309,6 @@ public class InterviewService {
     }
 
     /**
-     * 生成 fallback 报告。
-     * 当真实 AI 失败时，仍保持结构化字段完整，方便前端稳定展示岗位反馈区。
-     */
-    private InterviewEvaluationReport buildFallbackEvaluationReport(
-            InterviewSession session,
-            InterviewJobTargetContext jobTargetContext,
-            String failureReason
-    ) {
-        int score = mockInterviewService.generateMockScore(session.getSessionId());
-        boolean jobTargeted = jobTargetContext != null && Boolean.TRUE.equals(jobTargetContext.getJobTargeted());
-        String summary = jobTargeted
-                ? "本次岗位定向模拟面试已结合目标岗位要求给出基础评估，建议继续围绕岗位关键能力补齐案例表达。"
-                : "本次模拟面试已生成基础评估，建议继续补强案例细节与表达完整性。";
-        String safeFailureReason = failureReason == null || failureReason.isBlank() ? "AI 报告生成失败" : failureReason;
-
-        return InterviewEvaluationReport.builder()
-                .overallScore(score)
-                .level(resolveLevel(score))
-                .summary(summary)
-                .finalVerdict("AI 深度报告生成失败，当前为基础评估：" + safeFailureReason)
-                .strengths(List.of("回答具备基本结构", "能够围绕问题给出业务表达"))
-                .weaknesses(jobTargeted
-                        ? List.of("岗位要求与案例关联仍可加强")
-                        : List.of("案例细节不够充分"))
-                .followUpLossPoints(List.of("追问到项目细节时，回答需要补充更多事实证据"))
-                .commonLossPatterns(List.of("回答结构具备基础框架，但项目证据和结果量化不足"))
-                .immediateActions(List.of(
-                        "明天选 1 个核心项目，按 STAR 结构重写 2 分钟回答",
-                        "整理 3 个可能被追问的技术细节，每个补充边界和取舍理由",
-                        "回看本次记录，标出 1 个最空泛回答并补充量化结果"
-                ))
-                .improvementSuggestions(jobTargeted
-                        ? List.of("补充与目标岗位最相关的项目证据", "强化对 JD 关键能力项的量化表达")
-                        : List.of("补充更多项目细节", "提升回答的结构化程度"))
-                .suggestions(jobTargeted
-                        ? List.of("补充与目标岗位最相关的项目证据", "强化对 JD 关键能力项的量化表达")
-                        : List.of("补充更多项目细节", "提升回答的结构化程度"))
-                .improvements(jobTargeted
-                        ? List.of("加强岗位匹配表达")
-                        : List.of("加强案例细节表达"))
-                .technicalDepth(InterviewEvaluationReport.DimensionScore.builder()
-                        .score(score)
-                        .comment("兜底报告仅提供基础技术深度判断，建议结合原始问答继续复盘。")
-                        .build())
-                .projectExpression(InterviewEvaluationReport.DimensionScore.builder()
-                        .score(score)
-                        .comment("项目表达需要进一步补充场景、个人动作和结果证据。")
-                        .weaknesses(List.of("案例细节和结果量化不足"))
-                        .build())
-                .communication(InterviewEvaluationReport.DimensionScore.builder()
-                        .score(score)
-                        .comment("表达具备基础结构，但需要减少泛化描述。")
-                        .build())
-                .problemSolving(InterviewEvaluationReport.DimensionScore.builder()
-                        .score(score)
-                        .comment("问题拆解有基础框架，仍需补充取舍依据。")
-                        .build())
-                .pressureResistance(InterviewEvaluationReport.DimensionScore.builder()
-                        .score(score)
-                        .comment("兜底报告暂不做复杂抗压细分。")
-                        .build())
-                .jobMatch(InterviewEvaluationReport.DimensionScore.builder()
-                        .score(jobTargeted ? score : null)
-                        .comment(jobTargeted
-                                ? "当前回答与目标岗位存在基础匹配度，但仍需提升案例与岗位要求的贴合程度。"
-                                : null)
-                        .build())
-                .build();
-    }
-
-    /**
      * 统一序列化评估报告。
      */
     private String writeEvaluationReport(InterviewEvaluationReport report) {
@@ -1367,23 +1317,6 @@ public class InterviewService {
         } catch (JsonProcessingException e) {
             throw new BusinessException("评估报告序列化失败");
         }
-    }
-
-    /**
-     * 根据分数生成等级，兼容前端既有展示逻辑。
-     */
-    private String resolveLevel(Integer score) {
-        int safeScore = score == null ? 0 : score;
-        if (safeScore >= 85) {
-            return "A";
-        }
-        if (safeScore >= 75) {
-            return "B";
-        }
-        if (safeScore >= 60) {
-            return "C";
-        }
-        return "D";
     }
 
     /**
@@ -1521,7 +1454,7 @@ public class InterviewService {
         return interviewChatLogMapper.selectOne(new QueryWrapper<InterviewChatLog>()
                 .eq("session_id", sessionId)
                 .eq("is_deleted", 0)
-                .orderByDesc("create_time")
+                .orderByDesc("create_time", "id")
                 .last("limit 1"));
     }
 

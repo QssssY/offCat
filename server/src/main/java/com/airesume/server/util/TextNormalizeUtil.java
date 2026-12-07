@@ -9,6 +9,14 @@ import lombok.experimental.UtilityClass;
 @UtilityClass
 public class TextNormalizeUtil {
 
+    public static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
     /**
      * 规范化文本：统一换行符、去除零宽字符、压缩多余空格
      *

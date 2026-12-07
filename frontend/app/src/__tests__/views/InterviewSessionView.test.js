@@ -332,6 +332,17 @@ describe('InterviewSessionView', () => {
     mountedWrappers = []
   })
 
+  it('hides incomplete feedback tags in immediate mode and separates completed feedback', async () => {
+    getInterviewSession.mockResolvedValueOnce({ data: { ...baseSession, feedbackMode: 'immediate' } })
+    const wrapper = mountView()
+    await flushPromises()
+    const display = content => wrapper.vm.getAssistantDisplay({ status: 'streaming', displayContent: content })
+    for (const suffix of ['<', '<fee', '<FEEDBACK>本题反馈：说明']) {
+      expect(display('问题：举例' + suffix)).toEqual({ mainContent: '举例', feedbackContent: '' })
+    }
+    expect(display('追问: 举例<feedback>本题反馈：说明</feedback>')).toEqual({ mainContent: '举例', feedbackContent: '说明' })
+  })
+
   it('preserves manual edits by cancelling speech input instead of overwriting the draft', async () => {
     const wrapper = mountView()
     await flushPromises()
@@ -351,6 +362,37 @@ describe('InterviewSessionView', () => {
 
     expect(sttCancel).toHaveBeenCalledTimes(1)
     expect(wrapper.vm.inputMessage).toBe('已有草稿语音输入，手动补充')
+  })
+
+  it('keeps completed history rows out of draft updates and refreshes edited feedback', async () => {
+    const timestamp = '2026-04-01T10:00:00Z'
+    const storedTime = Date.parse(timestamp)
+    const chatLogs = Array.from({ length: 100 }, (_, i) => ({
+      id: i + 1, messageRole: 'assistant', content: '项目追问', createTime: timestamp,
+    }))
+    getInterviewSession.mockResolvedValueOnce({ data: { ...baseSession, feedbackMode: 'immediate', chatLogs } })
+    const wrapper = mountView()
+    await flushPromises()
+    const original = Date.prototype.getHours
+    let historyFormats = 0
+    const clock = vi.spyOn(Date.prototype, 'getHours').mockImplementation(function () {
+      if (this.getTime() === storedTime) historyFormats++
+      return original.call(this)
+    })
+    try {
+      for (const draft of ['我', '我的', '我的回答']) {
+        await wrapper.get('textarea').setValue(draft)
+      }
+      expect(historyFormats).toBe(0)
+      wrapper.vm.sessionData.chatLogs[99].content = '新追问<FEEDBACK>反馈已更新</FEEDBACK>'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.get('.message-feedback-card').text()).toContain('反馈已更新')
+      wrapper.vm.sessionData.feedbackMode = 'after_interview'
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('.message-feedback-card').exists()).toBe(false)
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('cancels active speech recognition before sending so the draft stays cleared', async () => {
@@ -430,6 +472,53 @@ describe('InterviewSessionView', () => {
     expect(wrapper.vm.sending).toBe(false)
   })
 
+  it('shows the final reply and locks input throughout the five-second countdown', async () => {
+    streamInterviewMessage.mockResolvedValueOnce(createStreamResponse([
+      'data: {"type":"done","sessionEnded":true,"closingMessage":"今天的面试就到这里。"}\n\n',
+    ]))
+    const wrapper = mountView()
+    await flushPromises()
+    vi.useFakeTimers()
+    try {
+      await wrapper.vm.sendMessage('我通过唯一索引来保证幂等。')
+      await wrapper.vm.sendMessage('再发一次')
+      expect(wrapper.findAll('.assistant-bubble').at(-1).text()).toBe('今天的面试就到这里。')
+      expect(wrapper.find('textarea').exists()).toBe(false)
+      expect(wrapper.get('.ended-notice').text()).toContain('5 秒后')
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(wrapper.get('.ended-notice').text()).toContain('1 秒后')
+      expect(push).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(push).toHaveBeenCalledWith('/interview/report/session-1')
+      expect(push).toHaveBeenCalledTimes(1)
+      expect(apiEndInterview).not.toHaveBeenCalled()
+      expect(streamInterviewMessage).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('allows immediate navigation during a recovered countdown without navigating twice', async () => {
+    getInterviewSession.mockResolvedValueOnce({ data: baseSession })
+      .mockResolvedValueOnce({ data: { ...baseSession, status: 1 } })
+    streamInterviewMessage.mockResolvedValueOnce(createStreamResponse([]))
+    const wrapper = mountView()
+    await flushPromises()
+    vi.useFakeTimers()
+    try {
+      await wrapper.vm.sendMessage('不知道')
+      expect(wrapper.vm.sessionData.status).toBe(1)
+      expect(push).not.toHaveBeenCalled()
+      await wrapper.get('.ended-notice button').trigger('click')
+      expect(push).toHaveBeenCalledWith('/interview/report/session-1')
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(push).toHaveBeenCalledTimes(1)
+      expect(apiEndInterview).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('marks the assistant message as failed when SSE ends before done', async () => {
     streamInterviewMessage.mockResolvedValueOnce(createStreamResponse([
       'data: {"type":"content","content":"半截回复"}\n\n',
@@ -488,6 +577,71 @@ describe('InterviewSessionView', () => {
     expect(assistantMessage.status).toBe('done')
     expect(wrapper.vm.replyLocked).toBe(false)
     expect(wrapper.vm.sending).toBe(false)
+  })
+
+  it('retries the failed turn in place and keeps the next draft', async () => {
+    streamInterviewMessage.mockResolvedValueOnce(createStreamResponse([]))
+      .mockResolvedValueOnce(createStreamResponse(['data: {"type":"content","content":"收到"}\n\n', 'data: {"type":"done"}\n\n']))
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.vm.sendMessage('用唯一索引处理重复写入')
+    await wrapper.get('textarea').setValue('下一轮的草稿')
+    await wrapper.get('.error-text button').trigger('click')
+    await flushPromises()
+    expect(getInterviewSession).toHaveBeenCalledTimes(3)
+    expect(streamInterviewMessage).toHaveBeenCalledTimes(2)
+    expect(wrapper.vm.sessionData.chatLogs.filter(item => item.content === '用唯一索引处理重复写入')).toHaveLength(1)
+    expect(wrapper.vm.sessionData.chatLogs.at(-1).rawContent).toBe('收到')
+    expect(wrapper.get('textarea').element.value).toBe('下一轮的草稿')
+  })
+
+  it('waits for voice playback before starting the report countdown', async () => {
+    getInterviewSession.mockResolvedValueOnce({ data: { ...baseSession, interactionType: 1 } })
+    streamInterviewMessage.mockResolvedValueOnce(createStreamResponse([
+      'data: {"type":"content","content":"谢谢参与。"}\n\n',
+      'data: {"type":"done","sessionEnded":true,"closingMessage":"谢谢参与。"}\n\n',
+    ]))
+    const wrapper = mountView()
+    await flushPromises()
+    vi.useFakeTimers()
+    try {
+      await wrapper.vm.sendMessage('谢谢')
+      const utterance = window.speechSynthesis.speak.mock.calls.at(-1)[0]
+      utterance.onstart()
+      await vi.advanceTimersByTimeAsync(5100)
+      expect(wrapper.get('.ended-notice').text()).toContain('正在播报结束语')
+      expect(push).not.toHaveBeenCalled()
+      utterance.onend()
+      await wrapper.vm.$nextTick()
+      expect(wrapper.get('.ended-notice').text()).toContain('5 秒后')
+      expect(window.speechSynthesis.speak).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(push).toHaveBeenCalledWith('/interview/report/session-1')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('restores a late persisted reply on retry without opening another stream', async () => {
+    const previous = [
+      { id: 1, messageRole: 'user', content: '相同回答' },
+      { id: 2, messageRole: 'assistant', content: '上一轮的回复' },
+    ]
+    getInterviewSession.mockResolvedValueOnce({ data: { ...baseSession, chatLogs: previous } })
+      .mockResolvedValueOnce({ data: { ...baseSession, chatLogs: previous } })
+      .mockResolvedValueOnce({ data: { ...baseSession, chatLogs: [...previous,
+        { id: 3, messageRole: 'user', content: '相同回答' },
+        { id: 4, messageRole: 'assistant', content: '本轮的回复' },
+      ] } })
+    streamInterviewMessage.mockResolvedValueOnce(createStreamResponse([]))
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.vm.sendMessage('相同回答')
+    await wrapper.get('.error-text button').trigger('click')
+    await flushPromises()
+    expect(streamInterviewMessage).toHaveBeenCalledTimes(1)
+    expect(wrapper.vm.sessionData.chatLogs).toHaveLength(4)
+    expect(wrapper.vm.sessionData.chatLogs.at(-1).content).toBe('本轮的回复')
   })
 
   it('unlocks the input and redirects when streaming returns 401', async () => {

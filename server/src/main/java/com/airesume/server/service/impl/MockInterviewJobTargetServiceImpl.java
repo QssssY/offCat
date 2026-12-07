@@ -396,16 +396,6 @@ public class MockInterviewJobTargetServiceImpl
         return "general";
     }
 
-    private String resolveResumeTaskId(Long resumeTaskId, ResumeJobMatchRecord selectedRecord) {
-        if (resumeTaskId != null) {
-            return String.valueOf(resumeTaskId);
-        }
-        if (selectedRecord != null && selectedRecord.getResumeTaskId() != null) {
-            return String.valueOf(selectedRecord.getResumeTaskId());
-        }
-        return null;
-    }
-
     /**
      * 统一解析本轮应复用的简历任务 ID。
      * 优先级：显式传入 > 岗位对比记录中的简历任务。

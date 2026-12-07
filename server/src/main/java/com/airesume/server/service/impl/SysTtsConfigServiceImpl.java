@@ -1,5 +1,7 @@
 package com.airesume.server.service.impl;
 
+import static com.airesume.server.util.TextNormalizeUtil.trimToNull;
+
 import com.airesume.server.common.constants.TtsProviderConstants;
 import com.airesume.server.common.exception.BusinessException;
 import com.airesume.server.common.result.ResultCode;
@@ -175,7 +177,7 @@ public class SysTtsConfigServiceImpl implements SysTtsConfigService {
                 .baseUrl(config.getBaseUrl())
                 .apiKey(isEdgeProvider(config.getTtsProvider())
                         ? null
-                        : maskApiKey(trimToNull(aiCredentialCrypto.decrypt(config.getApiKey()))))
+                        : AiCredentialCrypto.maskApiKey(trimToNull(aiCredentialCrypto.decrypt(config.getApiKey()))))
                 .model(config.getModel())
                 .voiceId(config.getVoiceId())
                 .endpointPath(normalizeEndpointPath(config.getEndpointPath()))
@@ -263,28 +265,6 @@ public class SysTtsConfigServiceImpl implements SysTtsConfigService {
             throw new BusinessException(ResultCode.CUSTOM_AI_CONFIG_INVALID, message);
         }
         return normalized;
-    }
-
-    private String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
-    }
-
-    private String maskApiKey(String apiKey) {
-        String normalized = trimToNull(apiKey);
-        if (normalized == null) {
-            return null;
-        }
-        if (normalized.length() <= 4) {
-            return "****";
-        }
-        if (normalized.length() <= 8) {
-            return normalized.substring(0, 2) + "****";
-        }
-        return normalized.substring(0, 3) + "****" + normalized.substring(normalized.length() - 4);
     }
 
     private boolean isMaskedApiKey(String apiKey) {

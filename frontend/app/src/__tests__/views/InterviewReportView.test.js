@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import ElementPlus from 'element-plus'
 import InterviewReportView from '@/views/interview/InterviewReportView.vue'
-import { getInterviewSession, getInterviewSessionStatus } from '@/api/interview'
+import { getInterviewSession, getInterviewSessionStatus, retryInterviewReport } from '@/api/interview'
 
 const push = vi.fn()
 const elMessageSuccess = vi.hoisted(() => vi.fn())
@@ -35,6 +35,7 @@ vi.mock('vue-router', () => ({
 vi.mock('@/api/interview', () => ({
   getInterviewSession: vi.fn(),
   getInterviewSessionStatus: vi.fn(),
+  retryInterviewReport: vi.fn(),
 }))
 
 vi.mock('@/api/onboarding', () => ({
@@ -174,6 +175,36 @@ afterEach(() => {
 })
 
 describe('InterviewReportView', () => {
+  it('keeps incomplete tags in historical questions and separates completed feedback', async () => {
+    const wrapper = await mountView()
+    const display = questionContent => wrapper.vm.getReplayQuestionDisplay({ questionContent })
+    for (const suffix of ['<', '<fee', '<FEEDBACK>本题反馈：说明']) {
+      expect(display('问题：举例' + suffix)).toEqual({ mainContent: '举例' + suffix, feedbackContent: '' })
+    }
+    expect(display('追问: 举例<feedback>本题反馈：说明</feedback>')).toEqual({ mainContent: '举例', feedbackContent: '说明' })
+    wrapper.unmount()
+  })
+
+  it('hides a legacy fallback score and allows the owner to regenerate from the saved interview', async () => {
+    vi.useFakeTimers()
+    getInterviewSession.mockResolvedValueOnce({ data: { ...session, userId: 1, comprehensiveScore: 75,
+      evaluationReport: JSON.stringify({ finalVerdict: 'AI 深度报告生成失败，当前为基础评估：解析失败' }) } })
+    retryInterviewReport.mockResolvedValueOnce({})
+    const wrapper = await mountView()
+    expect(wrapper.text()).toContain('暂无评分')
+    expect(wrapper.find('.score-number').exists()).toBe(false)
+    await wrapper.get('.error-actions button').trigger('click')
+    await flushPromises()
+    expect(retryInterviewReport).toHaveBeenCalledWith('session-1')
+    getInterviewSessionStatus.mockResolvedValueOnce({ data: { status: 1, reportReady: true } })
+    getInterviewSession.mockResolvedValueOnce({ data: { ...session, evaluationReport: { generationStatus: 'failed' } } })
+    await vi.advanceTimersByTimeAsync(9000)
+    expect(wrapper.text()).toContain('暂无评分')
+    expect(getInterviewSessionStatus).toHaveBeenCalledTimes(1)
+    expect(elMessageSuccess).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('renders the interview report as a review workspace', async () => {
     const wrapper = await mountView()
 
@@ -207,7 +238,7 @@ describe('InterviewReportView', () => {
       },
     })
 
-    mount(InterviewReportView, {
+    const wrapper = mount(InterviewReportView, {
       global: {
         plugins: [ElementPlus],
         stubs: {
@@ -220,6 +251,10 @@ describe('InterviewReportView', () => {
     })
     await flushPromises()
 
+    const waiting = wrapper.get('.ai-loading-state-stub')
+    expect(waiting.attributes('messages')).toContain('面试记录已保存')
+    expect(waiting.attributes('stages')).toBeUndefined()
+    expect(waiting.text()).toContain('返回面试历史')
     await vi.advanceTimersByTimeAsync(3000)
     await flushPromises()
 

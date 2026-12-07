@@ -231,6 +231,7 @@
 </template>
 
 <script setup>
+import { formatActivityTime as formatTime } from '@/utils/date'
 import { computed, ref, onMounted } from "vue";
 import { useRouter } from "vue-router";
 import { useUserStore } from "@/stores/user";
@@ -275,7 +276,6 @@ const isVipUser = computed(() => {
   if (!vipExpireTime) return false;
   return new Date(vipExpireTime) > new Date();
 });
-const isNormalUser = computed(() => !isAdmin.value && !isVipUser.value);
 
 // ==================== 6 宫格额度数据 ====================
 
@@ -389,14 +389,6 @@ const quotaItems = computed(() => {
  * 2. VIP 用户看后端基于 daily_resume_used / daily_interview_used 计算出的今日剩余。
  * 因此前端必须把 VIP 标成“今日剩余”，把普通用户标成“免费剩余”。
  */
-const resumeQuotaLabel = computed(() => {
-  return isVipUser.value ? "总剩余简历诊断" : "免费简历诊断剩余";
-});
-
-const interviewQuotaLabel = computed(() => {
-  return isVipUser.value ? "总剩余模拟面试" : "免费模拟面试剩余";
-});
-
 const resumeStatLabel = computed(() => {
   return isVipUser.value ? "今日简历剩余" : "免费简历剩余";
 });
@@ -492,18 +484,6 @@ const getStatusText = (status) => {
 
 const getStatusClass = (status) => {
   return statusMap[status]?.class || "";
-};
-
-// 时间格式化
-const formatTime = (timeStr) => {
-  if (!timeStr) return "";
-  const date = new Date(timeStr);
-  return date.toLocaleString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 };
 
 // 最近记录

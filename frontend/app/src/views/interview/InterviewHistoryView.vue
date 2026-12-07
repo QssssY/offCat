@@ -177,6 +177,7 @@
 </template>
 
 <script setup>
+import { formatHistoryTime as formatTime } from '@/utils/date'
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { getInterviewHistory, clearInterviewHistory, deleteInterviewSession } from "@/api/interview";
@@ -233,18 +234,6 @@ const getModeText = (item) => {
 const getStatusText = (item) => item.statusDesc || statusMap[item.status]?.text || "未知";
 const getStatusType = (item) => statusMap[item.status]?.type || "info";
 const getFeedbackModeText = (item) => getFeedbackModeLabel(item?.feedbackMode);
-
-const formatTime = (timeStr) => {
-  if (!timeStr) return "";
-  const date = new Date(timeStr);
-  return date.toLocaleString("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-};
 
 const fetchHistory = async () => {
   loading.value = true;

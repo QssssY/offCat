@@ -1,5 +1,7 @@
 package com.airesume.server.service;
 
+import static com.airesume.server.util.TextNormalizeUtil.trimToNull;
+
 import com.airesume.server.common.constants.AiEngineConstants;
 import com.airesume.server.common.constants.UserAiConstants;
 import com.airesume.server.common.result.ResultCode;
@@ -168,14 +170,6 @@ public class AiChatClient {
         }
     }
 
-    /**
-     * 解析运行时 AI 配置。
-     * 顺序：数据库激活配置 -> YAML -> 环境变量兜底。
-     */
-    private RuntimeAiConfig resolveRuntimeConfig() {
-        return resolveRuntimeConfig(null, false, false);
-    }
-
     private RuntimeAiConfig resolveRuntimeConfig(Long userId, boolean fallbackToPlatform, boolean requireUserCustom) {
         ResolvedAiConfig userConfig = userAiConfigResolver == null
                 ? null
@@ -209,22 +203,22 @@ public class AiChatClient {
             SysAiEngineConfig activeConfig =
                     sysAiEngineConfigService.getActiveByBusinessType(AiEngineConstants.BUSINESS_TYPE_INTERVIEW);
             if (activeConfig != null) {
-                String dbProvider = normalizeConfigValue(activeConfig.getProviderType());
+                String dbProvider = trimToNull(activeConfig.getProviderType());
                 if (dbProvider != null) {
                     runtimeProvider = dbProvider.toLowerCase(Locale.ROOT);
                 }
-                String dbModel = normalizeConfigValue(activeConfig.getModelName());
+                String dbModel = trimToNull(activeConfig.getModelName());
                 if (dbModel != null) {
                     runtimeModel = dbModel;
                 }
-                String dbBaseUrl = normalizeConfigValue(activeConfig.getBaseUrl());
+                String dbBaseUrl = trimToNull(activeConfig.getBaseUrl());
                 runtimeBaseUrl = resolveBaseUrl(runtimeProvider, dbBaseUrl != null ? dbBaseUrl : configuredBaseUrl);
-                String dbApiKey = normalizeConfigValue(aiCredentialCrypto.decrypt(activeConfig.getApiKey()));
+                String dbApiKey = trimToNull(aiCredentialCrypto.decrypt(activeConfig.getApiKey()));
                 if (dbApiKey != null) {
                     runtimeApiKey = dbApiKey;
                 }
                 runtimeTimeoutMs = activeConfig.getTimeoutMs();
-                String dbThinkingMode = normalizeConfigValue(activeConfig.getThinkingMode());
+                String dbThinkingMode = trimToNull(activeConfig.getThinkingMode());
                 if (dbThinkingMode != null) {
                     runtimeThinkingMode = dbThinkingMode;
                 }
@@ -310,14 +304,6 @@ public class AiChatClient {
 
     private String getEndpointByProvider(String providerType) {
         return "/chat/completions";
-    }
-
-    private String normalizeConfigValue(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private record RuntimeAiConfig(
