@@ -36,10 +36,13 @@ offcat 后端服务，为求职者提供 AI 驱动的简历诊断、模拟面试
 
 ### 1. 配置数据库
 
-导入数据库结构和种子数据：
+仅对全新的空数据库导入结构和种子数据；`schema.sql` 会删表重建。已有数据的实例请先阅读[数据库升级说明](db/README.md)。以下 Bash 命令在 `server/` 目录执行：
+
 ```bash
 mysql -u root -p ai_resume < db/schema.sql
 ```
+
+Windows PowerShell 用户可运行 `mysql -u root -p ai_resume` 进入客户端，再执行 `SOURCE db/schema.sql;`。
 
 ### 2. 修改配置
 
@@ -76,7 +79,9 @@ mvn verify -Psecurity-audit      # OWASP 依赖安全扫描
 | `src/main/resources/application.yml` | 主配置（DB、Redis、RabbitMQ、JWT、AI Provider、Token 限制、熔断器、简历解析、PDF 导出） |
 | `src/main/resources/application-dev.yml` | 开发环境覆盖（SQL 日志、调试级别、开发 JWT 密钥） |
 | `src/main/resources/application-prod.yml` | 生产环境（所有敏感值通过环境变量注入） |
-| `db/schema.sql` | 数据库结构 + 种子数据（31 张表） |
+| [db/schema.sql](db/schema.sql) | 全新安装的数据库结构与种子数据 |
+| [db/migrations/](db/migrations/) | 已有数据库的历史增量升级脚本 |
+| [db/maintenance/](db/maintenance/) | 按需手动执行的运营与数据修复脚本 |
 
 ### AI 运行模式
 

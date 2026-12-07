@@ -13,6 +13,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * 校验权益文案修复脚本与额度迁移中的 UTF-8 十六进制数据。
+ */
 class MembershipBenefitsEncodingMigrationTest {
 
     private static final String EXPECTED_BENEFITS_JSON = "[\"AI 简历润色（每份简历 1 次）\","
@@ -28,20 +31,16 @@ class MembershipBenefitsEncodingMigrationTest {
 
     @Test
     void shouldUseUtf8HexLiteralForMembershipBenefitsRepairScript() throws Exception {
-        String sql = readSql("../db/migrations/fix_benefits_encoding_hex.sql");
-        String serverSql = readSql("db/migrations/fix_benefits_encoding_hex.sql");
+        String sql = readSql("db/maintenance/fix_benefits_encoding_hex.sql");
 
         assertBenefitsRepairScript(sql);
-        assertBenefitsRepairScript(serverSql);
     }
 
     @Test
-    void shouldUseUtf8HexLiteralForMembershipQuotaMigrationInBothSqlDirectories() throws Exception {
-        String rootMigration = readSql("../db/migrations/TASK_57_MEMBERSHIP_QUOTA_ENHANCEMENT.sql");
-        String serverMigration = readSql("db/migrations/TASK_57_MEMBERSHIP_QUOTA_ENHANCEMENT.sql");
+    void shouldUseUtf8HexLiteralForMembershipQuotaMigration() throws Exception {
+        String migration = readSql("db/migrations/TASK_57_MEMBERSHIP_QUOTA_ENHANCEMENT.sql");
 
-        assertHexBenefitsMigration(rootMigration);
-        assertHexBenefitsMigration(serverMigration);
+        assertHexBenefitsMigration(migration);
     }
 
     private void assertHexBenefitsMigration(String sql) {

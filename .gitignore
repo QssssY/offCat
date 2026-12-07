@@ -220,7 +220,10 @@ server/Thumbs.db
 /docs/offCat课堂演讲讲稿.docx
 /参考图.png
 
-# 针对本机测试账号的一次性数据脚本，正式迁移仍在 db/migrations 中维护
+# 本机私有 SQL 放在此目录，正式迁移在 server/db/migrations 中维护
+/server/db/maintenance/local/
+
+# 兼容旧路径，避免已清理的本机测试账号脚本再次入库
 /db/promote_root_to_test_account.sql
 /db/verify_root_test_account.sql
 /db/community_seed_root_user.sql

@@ -86,7 +86,7 @@ cd offCat
 
 ### 初始化数据库与配置
 
-在全新的空数据库中执行初始化。`schema.sql` 会重建表，已有数据的实例请按对应迁移脚本升级。
+在全新的空数据库中执行初始化。`schema.sql` 会重建表，已有数据的实例请按[数据库说明](server/db/README.md)选择对应迁移脚本升级。
 
 ```bash
 mysql -u root -p -e "CREATE DATABASE ai_resume CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
@@ -124,7 +124,7 @@ npm run dev
 |------|------|
 | [frontend/app](frontend/app) | Vue 前端应用 |
 | [server](server) | Spring Boot 后端服务 |
-| [server/db/schema.sql](server/db/schema.sql) | 数据库结构与基础种子数据 |
+| [server/db](server/db/README.md) | 数据库初始化、历史迁移与手动维护脚本 |
 | [docs/screenshots](docs/screenshots) | README 使用的桌面与移动端截图 |
 | [docs](docs) | API 说明、演示指南与界面截图 |
 
@@ -136,6 +136,7 @@ npm run dev
 |------|------|
 | [前端说明](frontend/app/README.md) | 前端技术栈、路由、页面、组件、测试与构建说明 |
 | [后端说明](server/README.md) | 后端架构、配置、业务规则、API 模块与数据库表说明 |
+| [数据库说明](server/db/README.md) | 全新安装、已有数据库升级、维护脚本与旧路径对照 |
 | [API 索引](docs/api/API_INDEX.md) | 当前 Controller 暴露接口的模块化索引 |
 | [认证接口](docs/api/AUTH_API.md) | `/api/auth` 登录注册、当前用户、密码与密保接口 |
 | [简历接口](docs/api/RESUME_API.md) | `/api/resume` 上传、诊断、重试、JD 匹配、润色、导出接口 |
