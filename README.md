@@ -137,10 +137,10 @@ npm run dev
 | [前端说明](frontend/app/README.md) | 前端技术栈、路由、页面、组件、测试与构建说明 |
 | [后端说明](server/README.md) | 后端架构、配置、业务规则、API 模块与数据库表说明 |
 | [API 索引](docs/api/API_INDEX.md) | 当前 Controller 暴露接口的模块化索引 |
-| [认证接口](docs/api/TASK_02_AUTH_API.md) | `/api/auth` 登录注册、当前用户、密码与密保接口 |
-| [简历接口](docs/api/TASK_04_RESUME_API.md) | `/api/resume` 上传、诊断、重试、JD 匹配、润色、导出接口 |
-| [面试接口](docs/api/TASK_05_INTERVIEW_API.md) | `/api/interview` 会话、流式对话、TTS、报告与历史接口 |
-| [管理端接口](docs/api/TASK_06A_ADMIN_API.md) | `/api/admin` 后台配置、运营、监控、审核、TTS 与统计接口 |
+| [认证接口](docs/api/AUTH_API.md) | `/api/auth` 登录注册、当前用户、密码与密保接口 |
+| [简历接口](docs/api/RESUME_API.md) | `/api/resume` 上传、诊断、重试、JD 匹配、润色、导出接口 |
+| [面试接口](docs/api/INTERVIEW_API.md) | `/api/interview` 会话、流式对话、TTS、报告与历史接口 |
+| [管理端接口](docs/api/ADMIN_API.md) | `/api/admin` 后台配置、运营、监控、审核、TTS 与统计接口 |
 | [演示指南](docs/DEMO_GUIDE.md) | 当前项目的本地演示准备、账号准备与演示要点 |
 | [演示流程](docs/DEMO_FLOW.md) | 可按顺序执行的全栈功能演示路线 |
 

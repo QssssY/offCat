@@ -2,7 +2,6 @@
 # Java & Maven Build Output
 # ==========================================
 target/
-!target/*.jar
 *.class
 *.jar
 *.war
